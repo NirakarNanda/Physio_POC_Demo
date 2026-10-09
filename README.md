@@ -42,10 +42,11 @@ explore **/dashboard**, **/patients**, and **/settings**.
 
 ## What's inside
 
-- **Landing** — single-viewport editorial hero: oversized Fraunces serif headline
-  ("Expert Physio, Crafted Around Your Recovery.") wrapped around a glass bubble
-  with a 3D knee-joint render, doctor monogram tile, "2.5K+ pain-free recoveries"
-  stat, side notes, orchid + wandering butterflies, Doctor Login CTA.
+- **Landing** — "The Anatomy of Recovery": a hand-drawn line-art SVG skeleton
+  (`components/landing/Skeleton.tsx`) that draws itself bone-by-bone on load with a
+  live bone counter; the skeleton sticks while 6 physio-practice sections scroll,
+  each spotlighting the bones it treats with a live "Treating — …" readout.
+  Then the doctor band, stats strip, and CTA outro. Doctor Login CTA in the nav.
 - **Login** — split screen: editorial physio-clinic photo panel + "Welcome back,
   Doctor" card (demo credentials fill button).
 - **Dashboard** — greeting, stat cards (today's appointments, patients, monthly
