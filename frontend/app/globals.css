@@ -387,3 +387,35 @@ body {
     animation: none;
   }
 }
+
+/* ── Minimalist pastel landing ─────────────────────────────────── */
+@keyframes blob-drift {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(26px, -20px) scale(1.08); }
+}
+@keyframes blob-drift-2 {
+  0%, 100% { transform: translate(0, 0) scale(1); }
+  50% { transform: translate(-24px, 18px) scale(1.06); }
+}
+@keyframes float-soft {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-12px); }
+}
+@keyframes float-soft-2 {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(10px); }
+}
+@keyframes marquee-x {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.animate-blob-drift { animation: blob-drift 11s ease-in-out infinite; }
+.animate-blob-drift-2 { animation: blob-drift-2 14s ease-in-out infinite; }
+.animate-float-soft { animation: float-soft 6s ease-in-out infinite; }
+.animate-float-soft-2 { animation: float-soft-2 7.5s ease-in-out infinite; }
+.animate-marquee-x { animation: marquee-x 32s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .animate-blob-drift, .animate-blob-drift-2,
+  .animate-float-soft, .animate-float-soft-2,
+  .animate-marquee-x { animation: none; }
+}
