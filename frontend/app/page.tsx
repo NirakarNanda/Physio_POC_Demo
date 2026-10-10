@@ -6,7 +6,6 @@ import Link from "next/link";
 import { fraunces } from "@/lib/fonts";
 import Logo from "@/components/Logo";
 import ThemeToggle from "@/components/theme/ThemeToggle";
-import PhysioFigure from "@/components/landing/PhysioFigure";
 import { gsap, useGSAP } from "@/lib/gsap";
 
 const INK = "text-[#23403d] dark:text-[#edf7f5]";
@@ -101,6 +100,14 @@ export default function LandingPage() {
           delay: 0.55,
         },
       );
+      // Slow Ken Burns drift on the hero illustration — the image breathes.
+      gsap.to("[data-hero-drift]", {
+        scale: 1.07,
+        duration: 14,
+        yoyo: true,
+        repeat: -1,
+        ease: "sine.inOut",
+      });
     },
     { scope: rootRef },
   );
@@ -186,8 +193,37 @@ export default function LandingPage() {
               <span><strong className={`font-semibold ${INK}`}>4.9</strong> patient rating</span>
             </div>
           </div>
-          <div data-fade>
-            <PhysioFigure />
+          <div data-fade className="relative">
+            {/* pastel glow behind the card */}
+            <div aria-hidden="true" className="absolute -inset-6 rounded-[2.5rem] bg-gradient-to-br from-[#ffd9c2]/60 via-[#e6e1f7]/50 to-[#ddebf7]/60 blur-2xl dark:from-[#7a4a2e]/30 dark:via-[#4a3f6e]/25 dark:to-[#2c4a63]/30" />
+            <div className="relative overflow-hidden rounded-[2rem] border border-[#23403d]/10 shadow-lift dark:border-white/10">
+              <div data-hero-drift className="relative aspect-[4/5] w-full">
+                <Image
+                  src="/hero-physio-animated.jpg"
+                  alt="Physiotherapist guiding a patient through a shoulder exercise"
+                  fill
+                  sizes="(max-width: 1024px) 100vw, 520px"
+                  className="object-cover"
+                  priority
+                />
+              </div>
+              {/* floating chips */}
+              <div className="absolute left-5 top-5 animate-float-soft">
+                <div className="flex items-center gap-2 rounded-full border border-white/40 bg-white/70 px-4 py-2 shadow-soft backdrop-blur dark:border-white/10 dark:bg-abyss-950/60">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-[#e8a87c]" />
+                  <p className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.18em] text-[#23403d]/75 dark:text-white/70">
+                    Guided shoulder rehab
+                  </p>
+                </div>
+              </div>
+              <div className="absolute bottom-5 right-5 animate-float-soft-2">
+                <div className="flex items-center gap-2 rounded-full border border-white/40 bg-white/70 px-4 py-2 shadow-soft backdrop-blur dark:border-white/10 dark:bg-abyss-950/60">
+                  <p className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.18em] text-[#23403d]/75 dark:text-white/70">
+                    4.9 ★ patient rating
+                  </p>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 

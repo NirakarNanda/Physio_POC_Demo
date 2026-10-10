@@ -42,11 +42,11 @@ explore **/dashboard**, **/patients**, and **/settings**.
 
 ## What's inside
 
-- **Landing** — minimalist pastel: a calm line-art figure performing a slow guided
-  shoulder-flexion exercise (`components/landing/PhysioFigure.tsx`, GSAP loop with
-  breathing motion, dashed range-of-motion arc, live flexion-degree readout),
-  drifting pastel blobs and floating shapes; practice marquee, six pastel
-  practice cards with fees, doctor band, and CTA. Doctor Login CTA in the nav.
+- **Landing** — minimalist pastel: a cinematic animated-film-style illustration
+  (`public/hero-physio-animated.jpg`) of a guided shoulder-rehab session in a
+  rounded card with slow Ken Burns drift and floating glass chips; practice
+  marquee, six pastel practice cards with fees, doctor band, and CTA.
+  Doctor Login CTA in the nav.
 - **Login** — split screen: editorial physio-clinic photo panel + "Welcome back,
   Doctor" card (demo credentials fill button).
 - **Dashboard** — greeting, stat cards (today's appointments, patients, monthly
