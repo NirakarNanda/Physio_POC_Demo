@@ -42,11 +42,11 @@ explore **/dashboard**, **/patients**, and **/settings**.
 
 ## What's inside
 
-- **Landing** — "The Anatomy of Recovery": a hand-drawn line-art SVG skeleton
-  (`components/landing/Skeleton.tsx`) that draws itself bone-by-bone on load with a
-  live bone counter; the skeleton sticks while 6 physio-practice sections scroll,
-  each spotlighting the bones it treats with a live "Treating — …" readout.
-  Then the doctor band, stats strip, and CTA outro. Doctor Login CTA in the nav.
+- **Landing** — minimalist pastel: a calm line-art figure performing a slow guided
+  shoulder-flexion exercise (`components/landing/PhysioFigure.tsx`, GSAP loop with
+  breathing motion, dashed range-of-motion arc, live flexion-degree readout),
+  drifting pastel blobs and floating shapes; practice marquee, six pastel
+  practice cards with fees, doctor band, and CTA. Doctor Login CTA in the nav.
 - **Login** — split screen: editorial physio-clinic photo panel + "Welcome back,
   Doctor" card (demo credentials fill button).
 - **Dashboard** — greeting, stat cards (today's appointments, patients, monthly
