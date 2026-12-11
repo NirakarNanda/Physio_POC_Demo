@@ -181,15 +181,15 @@ export default function LoginPage() {
             <div className="flex flex-col items-center text-center">
               <Logo size={52} />
               <p className="mt-5 text-[10px] font-semibold uppercase tracking-[0.28em] text-ink/45 dark:text-white/40">
-                Staff Portal
+                Clinic Login
               </p>
               <h1
                 className={`${fraunces.className} mt-2 text-[2rem] font-light leading-tight tracking-tight`}
               >
-                Welcome back, Doctor
+                Welcome back
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-ink/55 dark:text-white/50">
-                Sign in to open your clinic dashboard.
+                Sign in to your clinic — the owner or an assistant, same page.
               </p>
             </div>
 
@@ -237,7 +237,7 @@ export default function LoginPage() {
 
             <div className="glass-pill mt-7 rounded-2xl bg-white/40 p-4 dark:bg-white/[0.05]">
               <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-ink/45 dark:text-white/40">
-                Demo credentials
+                Demo clinic
               </p>
               <div className="mt-2 flex items-center justify-between gap-3">
                 <p className="font-mono text-[12.5px] leading-relaxed text-ink/70 dark:text-white/60">
@@ -254,6 +254,16 @@ export default function LoginPage() {
                 </button>
               </div>
             </div>
+
+            <p className="mt-5 text-center text-[13px] text-ink/55 dark:text-white/50">
+              New clinic?{" "}
+              <Link
+                href="/signup"
+                className="font-semibold text-ink underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-ink dark:text-white/80 dark:decoration-white/30 dark:hover:decoration-white"
+              >
+                Register your clinic
+              </Link>
+            </p>
           </div>
 
           <p

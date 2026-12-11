@@ -1,6 +1,7 @@
 # MoveWell SaaS Plan — multi-clinic physiotherapy subscriptions for India
 
 Date: 2026-12-11 · Status: **plan only — no code written, nothing committed**
+**Database spec:** [`DB_DESIGN.md`](DB_DESIGN.md) is the single source of truth for the database (6 collections, indexes, soft deletes, auditLogs, payments ledger, admin bypass) — this plan defers to it for all DB design.
 Source repos surveyed (read-only):
 - MoveWell POC — `~/workspace/projects/Physio_POC/` (git `main` @ `7520d4b`, clean)
 - Healing_Here — `~/workspace/repos/Healing_Here/` (git `main`, ahead 3 local commits: `bed92de`, `73aa809`, `1d197ab`)
@@ -80,7 +81,7 @@ Appointment{ id, patientId, patientName, date: yyyy-mm-dd, time: HH:MM,
 | Frontend page | Backend used | Features |
 |---|---|---|
 | `app/page.tsx` (landing) | — | Minimalist pastel hero, animated-film illustration (`public/hero-physio-animated.jpg`, Ken Burns drift), practice marquee, 6 practice cards w/ fees, doctor band, CTA |
-| `app/login/page.tsx` | `POST /api/auth/login` | Email + password only; no signup |
+| `app/login/page.tsx` | `POST /api/auth/login` | "Clinic Login" — email + password; owner or assistant, role in session; no signup |
 | `app/dashboard/page.tsx` | `todayAppointments`, `listPatients`, `monthRevenue` | 4 stat cards (today's appts, total patients, month revenue ₹, pending follow-ups), today's appointments w/ Complete/Cancel, weekly visits bar chart (recharts), upcoming visits, booking modal (`components/BookAppointmentModal.tsx`) |
 | `app/patients/page.tsx` | `listPatients?search&status`, create/update/delete | Search (name/phone/treatment), status filter, sort, add/edit modal (`components/PatientModal.tsx`), delete, CSV export (`lib/csv.ts`) |
 | `app/settings/page.tsx` | `changePassword` only | 4 sections (`lib/settings-sections.ts`): Booking defaults (default fee), Appearance (theme), Data export (CSV patients + appointments), Security (change password) |
@@ -166,13 +167,15 @@ Clinic {
   sheetRowId?: string;          // row in Nirakar's registry sheet (audit link)
   isDemo?: boolean;             // the seeded demo clinic
 }
-Doctor { ..., clinicId: string }            // a doctor belongs to exactly one clinic (v1)
+User { ..., clinicId: string, role: "owner" | "assistant" }  // a user belongs to exactly one clinic (v1); login is per clinic — owner (doctor) or assistant
 Patient { ..., clinicId: string }
 Appointment { ..., clinicId: string }
 ```
 
-- **Session carries the tenant:** `req.session.user = { name, email, doctorId, clinicId }`
+  - **Session carries the tenant:** `req.session.user = { name, email, userId, clinicId, role }`
   (`backend/src/middleware/auth.ts` — extend `SessionData`; `routes/auth.ts` login).
+  Login is "Clinic Login": owner (doctor) or assistant, same page, role in the session;
+  assistants get patients/appointments/dashboard, owners get everything (see DB_DESIGN.md §5, §10).
 - **Repo layer enforces tenancy:** every `Db` method takes `clinicId`
   (`getPatients(clinicId)`, `getAppointments(clinicId)`, `getPatientById(clinicId, id)`,
   `createPatient(clinicId, input)` …). In `mongoRepo.ts`: add `clinicId` to all three
@@ -207,18 +210,25 @@ Appointment { ..., clinicId: string }
 3. **`POST /api/auth/signup`** (new, `backend/src/routes/auth.ts`):
    - Validate; reject duplicate email (`409` — check across all clinics, email is
      globally unique).
-   - `bcrypt.hash(password, 10)`; create `Clinic` (`plan: "trial"`,
-     `trialEndsAt: now + 7d`) + `Doctor` (`clinicId`, owner) in one step; on Mongo
+   - `bcrypt.hash(password, 10)`; create `Clinic` (`plan: "trial"`, `planStatus: "pending"`,
+     NO trial yet) + `User` (`clinicId`, role `"owner"`) in one step; on Mongo
      failure roll back the clinic (or use a transaction — single Atlas cluster, so a
      session transaction is available; v1 may do ordered creates + compensating delete).
    - **Write the registry row** (see C3) — fire-and-forget with failure logged, never
      blocking signup (a failed sheet write must not fail a paying-customer signup;
      surface it in an admin retry view).
-   - Auto-login: set the session (`{ clinicId, ... }`) and return `{ ok, user, clinic }`.
+   - **DECIDED 2026-12-11 — approval gate: NO auto-login and NO trial on signup.**
+     The clinic is created with `planStatus: "pending"` and the signup response says
+     "waiting for approval". Login is refused (`403`, "awaiting approval") while
+     `planStatus` is `pending`. Only when Nirakar approves (developer dashboard §C5
+     or sheet sync) does `planStatus` become `active` AND the 7-day trial start
+     (`trialEndsAt = approval time + 7d`).
 4. **Login stays as-is** (`POST /api/auth/login`) but session now includes `clinicId`;
    `GET /api/auth/me` returns the clinic summary too (plan, trial days left) so the
    frontend can show trial status and gate features.
-5. **Demo clinic:** keep the seeded demo doctor/patients as a separate clinic
+5. **Approval also gates the trial clock** — the 7 days run from approval, not signup,
+   so a clinic waiting 3 days for approval still gets a full 7-day trial.
+6. **Demo clinic:** keep the seeded demo doctor/patients as a separate clinic
    (`isDemo: true`, `doctor@movewell.physio` / `demo1234`) so the public demo still works
    and never mixes with real clinics' data. `seed.ts` gains a `--demo` path that creates
    the demo clinic + its 12 patients + appointments with `clinicId` set.
@@ -238,7 +248,9 @@ Do not use the Sheets API.**
   plan | trialEndsAt | status (pending/active/past_due/cancelled) | createdAt | notes`.
   Status is maintained by Nirakar in the sheet; a small admin sync (`GET /api/admin/registry-sync`,
   Nirakar-only, reads the Apps Script `GET` and updates `Clinic.planStatus`) mirrors it back
-  into the app. This keeps the sheet as the registry of record without making login depend on it.
+  into the app. Approving in the sheet (status → active) starts the trial the same way
+  approving in the developer dashboard does (§C5). The sheet stays the registry of record;
+  login itself never calls the sheet — it only reads `Clinic.planStatus` in the DB.
 - **New files:** `backend/src/lib/sheets.ts` (Apps Script client: `appendClinicRow`,
   `fetchRegistryRows`, timeout + failure logging), `google-apps-script/Code.gs` (new,
   copied/adapted from HealingHere_POC's `Code.gs` — `HEADERS`, `doPost` append, `doGet` list),
@@ -247,6 +259,30 @@ Do not use the Sheets API.**
 - **Failure handling:** sheet write is best-effort; on failure log + store
   `clinic.sheetRowId = null` and queue a retry (reuse the `PENDING/FAILED` retry-queue
   idea from HealingHere_POC's sync layer, §B2). Signup never fails because Sheets did.
+
+### C5. Developer dashboard (Nirakar-only admin) — ADDED 2026-12-11 (user)
+
+A dedicated admin area for Nirakar to check every clinic's details and approve them.
+It is the human counterpart of the sheet registry — same data, clickable.
+
+- **Route:** `frontend/app/admin/page.tsx` (new), behind the same `ADMIN_EMAIL`
+  env allow-list as `routes/admin.ts` (see §C3): a signed-in user whose email is in
+  the allow-list can open it; everyone else gets 403. No separate admin login system in v1.
+- **What it shows (one row per clinic):** clinic name, doctor name, email, phone, city,
+  plan (trial/basic), status (pending/active/past_due/cancelled), trial days left,
+  patient count, signup date, sheet row link/status (row written? pending retry?).
+  Row expands (or a detail view) to show the full record: address, registration no.,
+  `clinicId`, `createdAt`, `trialEndsAt`, `subscriptionEndsAt`.
+- **Actions:** Approve (sets `planStatus: active`, starts the 7-day trial,
+  `trialEndsAt = now + 7d`, mirrors status back to the sheet row), Reject / Cancel
+  (sets `cancelled`; login stays refused), and a "Sync from sheet" button
+  (`GET /api/admin/registry-sync`) that pulls Nirakar's sheet edits into the app.
+- **New backend:** `backend/src/routes/admin.ts` — `GET /api/admin/clinics`
+  (list + patient counts), `GET /api/admin/clinics/:id`, `POST /api/admin/clinics/:id/approve`,
+  `POST /api/admin/clinics/:id/cancel`, `GET /api/admin/registry-sync`.
+  All behind `requireAdmin` middleware (session email ∈ `ADMIN_EMAIL` list).
+- **Frontend:** `frontend/app/admin/page.tsx` + `frontend/lib/api.ts` admin calls;
+  add an "Admin" link in `AppShell` visible only to allow-listed emails.
 
 ### C4. What runs where
 
@@ -312,6 +348,7 @@ before estimating step 4–6). The local Healing_Here clone contributes steps 7�
 | 1 | **Multi-tenancy core** | — | `backend/src/types.ts` (+`Clinic`, `+clinicId` everywhere); `backend/src/db/mongoRepo.ts` + `jsonRepo.ts` (scoped queries, indexes); `backend/src/middleware/auth.ts` (session carries `clinicId`); `backend/src/routes/{patients,appointments}.ts` (tenant from session only); `backend/src/index.ts` (mount `requireClinic`) |
 | 2 | **Signup + clinic model** | MoveWell `routes/auth.ts`, `seed.ts`; Healing_Here `src/app/login/page.tsx` (zod pattern) | New `POST /api/auth/signup` (`routes/auth.ts`); new `frontend/app/signup/page.tsx` + landing CTA (`app/page.tsx`); `seed.ts` demo-clinic path; `GET/PATCH /api/clinics/me` (new `routes/clinics.ts`) + "Clinic profile" settings section (`app/settings/page.tsx`, `lib/settings-sections.ts`) |
 | 3 | **Sheet registry** | HealingHere_POC `google-apps-script/Code.gs` + `APPS_SCRIPT_URL` pattern | New `backend/src/lib/sheets.ts`, new `google-apps-script/Code.gs`, new `backend/src/routes/admin.ts` (Nirakar-only sync/list); signup calls `appendClinicRow` best-effort |
+| 3b | **Developer dashboard + approval gate** | Plan §C5 | New `frontend/app/admin/page.tsx` + `backend/src/routes/admin.ts` (list/detail/approve/cancel/registry-sync) + `requireAdmin` middleware; login refuses `pending` clinics (403 "awaiting approval"); approval starts the 7-day trial |
 | 4 | **PT report** | HealingHere_POC PtReportFields editor + report dialog + print CSS + jsPDF | New `frontend/components/PtReportDialog.tsx` + `PtReportFields.tsx`; `Patient` type gains report fields (`types.ts`, both repos, Sheet columns per §B2); report button on `app/patients/page.tsx` row + dashboard; new `GET /api/patients/:id/report` (scoped); add `jspdf` to `frontend/package.json`; per-clinic treatment lists (§C1) |
 | 5 | **WhatsApp send** | HealingHere_POC wa.me Save & Send flow | Inside `PtReportDialog.tsx`: phone validation (Indian 10-digit → `91…`), `wa.me/<phone>?text=<summary>` popup-safe open, PDF download alongside; **no** WhatsApp Business API in v1 (§B2 — cost decision already made) |
 | 6 | **Google Sheets patient sync** | HealingHere_POC sync layer + `Code.gs` | New `frontend/lib/sync.ts` (PENDING/SYNCED/FAILED states, Sync Now, Retry) + `backend/src/routes/sync.ts`; extend `google-apps-script/Code.gs` with patient upsert + `HEADERS` incl. report columns; **patients only in v1**, appointments sync is Phase 2 |
@@ -329,11 +366,11 @@ to clinic B). The PT report keeps its 1-page-A4 check (headless print-to-PDF).
 
 ## F. Open questions for the user (3)
 
-1. **Sheet registry — is write-on-signup via Apps Script the right wiring, or should
-   the sheet also gate access?** Recommended: signup appends a row (status "pending"),
-   clinics start their 14-day trial immediately, and you approve/upgrade from the sheet
-   (mirrored into the app). Alternative: no clinic can log in until you mark them
-   "active" in the sheet. Which do you want?
+1. **DECIDED 2026-12-11: approval gate — Nirakar approves.** Signup creates a pending
+   clinic (row written to the sheet, status "pending"); no login, no trial until he
+   approves via the developer dashboard or the sheet. Approval starts the 7-day trial.
+   Plus a new requirement the same day: a developer dashboard for checking all clinic
+   details (see §C5).**
 2. **Should the demo doctor and demo patients stay?** The seeded demo clinic
    (`doctor@movewell.physio` / `demo1234`, 12 demo patients) would remain as a public
    demo alongside real clinics. Keep it as-is, or remove the demo login once real

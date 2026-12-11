@@ -8,9 +8,15 @@ let mode: "mongo" | "json" = "json";
 // Initialize the data layer. If MONGODB_URI is set and reachable we use
 // MongoDB; otherwise we silently fall back to the JSON-file store so the
 // demo always works offline.
+//
+// Hosted SaaS (DB_DESIGN.md §13): set REQUIRE_MONGO=true so a missing or
+// unreachable Atlas connection fails loudly at boot instead of silently
+// falling back to a local JSON file (which would split data and hide an
+// outage).
 export async function initDb(): Promise<Db> {
   if (db) return db;
   const uri = (process.env.MONGODB_URI ?? "").trim();
+  const requireMongo = (process.env.REQUIRE_MONGO ?? "").trim().toLowerCase() === "true";
   if (uri) {
     try {
       const mongo = new MongoDb(uri);
@@ -20,8 +26,15 @@ export async function initDb(): Promise<Db> {
       console.log("[db] connected to MongoDB");
       return db;
     } catch (err) {
+      if (requireMongo) {
+        throw new Error(
+          `[db] REQUIRE_MONGO=true but MongoDB connection failed: ${(err as Error).message}`,
+        );
+      }
       console.warn("[db] MongoDB connection failed, falling back to JSON-file store:", (err as Error).message);
     }
+  } else if (requireMongo) {
+    throw new Error("[db] REQUIRE_MONGO=true but MONGODB_URI is not set");
   } else {
     console.log("[db] no MONGODB_URI set, using JSON-file store (path logged below)");
   }

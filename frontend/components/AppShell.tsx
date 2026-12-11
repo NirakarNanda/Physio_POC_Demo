@@ -9,7 +9,7 @@ import AmbientBackground from "@/components/AmbientBackground";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import { fraunces } from "@/lib/fonts";
 import { useRequireAuth } from "@/lib/auth";
-import { SETTINGS_SECTIONS, settingsSectionHref } from "@/lib/settings-sections";
+import { SETTINGS_SECTIONS, settingsSectionHref, visibleSections } from "@/lib/settings-sections";
 
 const SETTINGS_ICON = (
   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
@@ -46,12 +46,21 @@ const NAV = [
 
 const MOBILE_NAV = [...NAV, { label: "Settings", href: "/settings" }];
 
+const ADMIN_ICON = (
+  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z" />
+    <path d="M9 12l2 2 4-4" />
+  </svg>
+);
+
 // Expandable Settings group for the desktop sidebar: each option deep-links
 // to its section on the settings page, with a staggered unfold animation.
-function SettingsNav({ pathname }: { pathname: string }) {
+// Sections are filtered by role — assistants only see Appearance + Security.
+function SettingsNav({ pathname, role }: { pathname: string; role: "owner" | "assistant" | "doctor" | undefined }) {
   const searchParams = useSearchParams();
+  const sections = visibleSections(role);
   const onSettings = pathname === "/settings";
-  const current = searchParams.get("section") ?? SETTINGS_SECTIONS[0].value;
+  const current = searchParams.get("section") ?? sections[0]?.value ?? "appearance";
   const [open, setOpen] = useState(onSettings);
 
   useEffect(() => {
@@ -93,7 +102,7 @@ function SettingsNav({ pathname }: { pathname: string }) {
       <div className={`side-submenu ${open ? "open" : ""}`}>
         <div className="side-submenu-clip">
           <ul className="mb-1 ml-[27px] flex flex-col gap-0.5 border-l border-ink/10 py-1.5 pl-3 dark:border-white/10">
-            {SETTINGS_SECTIONS.map((s, i) => {
+            {sections.map((s, i) => {
               const active = onSettings && current === s.value;
               return (
                 <li key={s.value}>
@@ -120,9 +129,15 @@ function SettingsNav({ pathname }: { pathname: string }) {
 
 function ShellInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { user, loading, logout } = useRequireAuth();
+  const { user, isAdmin, loading, logout } = useRequireAuth();
   const sectionTitle =
-    pathname === "/patients" ? "Patients" : pathname === "/settings" ? "Settings" : "Dashboard";
+    pathname === "/patients"
+      ? "Patients"
+      : pathname === "/settings"
+        ? "Settings"
+        : pathname === "/admin"
+          ? "Developer"
+          : "Dashboard";
 
   if (loading || !user) {
     return (
@@ -190,8 +205,21 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               </Link>
             }
           >
-            <SettingsNav pathname={pathname} />
+            <SettingsNav pathname={pathname} role={user?.role} />
           </Suspense>
+          {isAdmin && (
+            <Link
+              href="/admin"
+              className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition-colors ${
+                pathname === "/admin"
+                  ? "bg-ink text-ivory dark:bg-mint-300 dark:text-abyss-950"
+                  : "text-ink/60 hover:bg-ink/5 hover:text-ink dark:text-white/55 dark:hover:bg-white/5 dark:hover:text-white"
+              }`}
+            >
+              {ADMIN_ICON}
+              Developer
+            </Link>
+          )}
           <a
             href="/"
             target="_blank"
@@ -258,6 +286,18 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               </Link>
             );
           })}
+          {isAdmin && (
+            <Link
+              href="/admin"
+              className={`rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors ${
+                pathname === "/admin"
+                  ? "bg-ink text-ivory dark:bg-mint-300 dark:text-abyss-950"
+                  : "text-ink/60 hover:bg-ink/5 dark:text-white/55 dark:hover:bg-white/5"
+              }`}
+            >
+              Developer
+            </Link>
+          )}
           <ThemeToggle className="h-8 w-8" />
           <button
             onClick={logout}

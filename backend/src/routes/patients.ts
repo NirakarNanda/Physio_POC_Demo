@@ -1,5 +1,7 @@
 import { Router } from "express";
 import { getDb } from "../db";
+import { sessionClinicId } from "../middleware/auth";
+import { patientLimit } from "../lib/plans";
 import { isPatientStatus, type CreatePatientInput, type UpdatePatientInput } from "../types";
 
 export const patientsRouter = Router();
@@ -36,11 +38,16 @@ function validate(input: Record<string, unknown>, partial: boolean): string | nu
   );
 }
 
-// GET /api/patients?search=&status= -> 200 {patients:[...]}
+// GET /api/patients?search=&status= -> 200 {patients:[...]} (this clinic only)
 patientsRouter.get("/", async (req, res) => {
+  const clinicId = sessionClinicId(req);
+  if (!clinicId) {
+    res.status(403).json({ ok: false, message: "No clinic on this session" });
+    return;
+  }
   const search = typeof req.query.search === "string" ? req.query.search.trim().toLowerCase() : "";
   const status = typeof req.query.status === "string" ? req.query.status.trim() : "";
-  let patients = await getDb().getPatients();
+  let patients = await getDb().getPatients(clinicId);
   if (status && isPatientStatus(status)) {
     patients = patients.filter((p) => p.status === status);
   }
@@ -55,12 +62,29 @@ patientsRouter.get("/", async (req, res) => {
   res.json({ patients });
 });
 
-// POST /api/patients -> 201 {patient}
+// POST /api/patients -> 201 {patient} | 402 when the plan's patient cap is hit
 patientsRouter.post("/", async (req, res) => {
+  const clinicId = sessionClinicId(req);
+  if (!clinicId) {
+    res.status(403).json({ ok: false, message: "No clinic on this session" });
+    return;
+  }
   const err = validate(req.body ?? {}, false);
   if (err) {
     res.status(400).json({ ok: false, message: err });
     return;
+  }
+  const db = getDb();
+  const clinic = await db.getClinicById(clinicId);
+  if (clinic) {
+    const count = await db.countPatients(clinicId);
+    if (count >= patientLimit(clinic)) {
+      res.status(402).json({
+        ok: false,
+        message: `Patient limit reached for the ${clinic.plan === "basic" ? "Basic" : "Trial"} plan (${patientLimit(clinic)} patients). Upgrade to keep adding patients.`,
+      });
+      return;
+    }
   }
   const body = req.body as Record<string, unknown>;
   const input: CreatePatientInput = {
@@ -73,12 +97,17 @@ patientsRouter.post("/", async (req, res) => {
     nextVisit: new Date(String(body.nextVisit)).toISOString(),
     notes: body.notes ? String(body.notes) : "",
   };
-  const patient = await getDb().createPatient(input);
+  const patient = await db.createPatient(clinicId, input);
   res.status(201).json({ patient });
 });
 
-// PUT /api/patients/:id -> 200 {patient}
+// PUT /api/patients/:id -> 200 {patient} (this clinic only)
 patientsRouter.put("/:id", async (req, res) => {
+  const clinicId = sessionClinicId(req);
+  if (!clinicId) {
+    res.status(403).json({ ok: false, message: "No clinic on this session" });
+    return;
+  }
   const err = validate(req.body ?? {}, true);
   if (err) {
     res.status(400).json({ ok: false, message: err });
@@ -95,7 +124,7 @@ patientsRouter.put("/:id", async (req, res) => {
   if (body.nextVisit !== undefined) patch.nextVisit = new Date(String(body.nextVisit)).toISOString();
   if (body.notes !== undefined) patch.notes = String(body.notes);
 
-  const patient = await getDb().updatePatient(req.params.id, patch);
+  const patient = await getDb().updatePatient(clinicId, req.params.id, patch);
   if (!patient) {
     res.status(404).json({ ok: false, message: "Patient not found" });
     return;
@@ -103,9 +132,14 @@ patientsRouter.put("/:id", async (req, res) => {
   res.json({ patient });
 });
 
-// DELETE /api/patients/:id -> 200 {ok:true}
+// DELETE /api/patients/:id -> 200 {ok:true} (this clinic only)
 patientsRouter.delete("/:id", async (req, res) => {
-  const deleted = await getDb().deletePatient(req.params.id);
+  const clinicId = sessionClinicId(req);
+  if (!clinicId) {
+    res.status(403).json({ ok: false, message: "No clinic on this session" });
+    return;
+  }
+  const deleted = await getDb().deletePatient(clinicId, req.params.id);
   if (!deleted) {
     res.status(404).json({ ok: false, message: "Patient not found" });
     return;

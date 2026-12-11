@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { fraunces } from "@/lib/fonts";
 import { TREATMENTS, type NewAppointment, type Patient } from "@/lib/api";
-import { useSettings } from "@/lib/settings";
+import { useAuth } from "@/lib/auth";
 
 export const TIME_SLOTS = [
   "09:30", "10:00", "10:30", "11:00", "11:30", "12:00",
@@ -27,7 +27,9 @@ function localToday(): string {
 }
 
 export default function BookAppointmentModal({ open, patients, saving, error, onClose, onSave }: Props) {
-  const { defaultFee } = useSettings();
+  // Default fee comes from the clinic (server-side settings), not the browser.
+  const { clinic } = useAuth();
+  const defaultFee = clinic?.defaultFee ?? 500;
   const [patientSearch, setPatientSearch] = useState("");
   const [patientId, setPatientId] = useState("");
   const [date, setDate] = useState(localToday());

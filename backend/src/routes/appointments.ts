@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { getDb } from "../db";
+import { sessionClinicId } from "../middleware/auth";
 import { isAppointmentStatus } from "../types";
 
 export const appointmentsRouter = Router();
@@ -22,8 +23,13 @@ function isRealDate(s: string): boolean {
 
 // GET /api/appointments/today -> 200 {appointments:[{id, patientName, time, treatment, status, fee}]}
 appointmentsRouter.get("/today", async (req, res) => {
+  const clinicId = sessionClinicId(req);
+  if (!clinicId) {
+    res.status(403).json({ ok: false, message: "No clinic on this session" });
+    return;
+  }
   const today = localDateKey();
-  const all = await getDb().getAppointments();
+  const all = await getDb().getAppointments(clinicId);
   const appointments = all
     .filter((a) => a.date === today)
     .sort((a, b) => a.time.localeCompare(b.time))
@@ -55,11 +61,16 @@ appointmentsRouter.post("/", async (req, res) => {
   }
 
   const db = getDb();
+  const clinicId = sessionClinicId(req);
+  if (!clinicId) {
+    res.status(403).json({ ok: false, message: "No clinic on this session" });
+    return;
+  }
   let patientId = typeof body.patientId === "string" ? body.patientId : "";
   let patientName = typeof body.patientName === "string" ? body.patientName.trim() : "";
 
   if (patientId) {
-    const patient = await db.getPatientById(patientId);
+    const patient = await db.getPatientById(clinicId, patientId);
     if (!patient) {
       res.status(400).json({ ok: false, message: "patientId does not match any patient" });
       return;
@@ -81,7 +92,7 @@ appointmentsRouter.post("/", async (req, res) => {
     return;
   }
 
-  const appointment = await db.addAppointment({
+  const appointment = await db.addAppointment(clinicId, {
     patientId,
     patientName,
     date,
@@ -100,7 +111,12 @@ appointmentsRouter.patch("/:id", async (req, res) => {
     res.status(400).json({ ok: false, message: "status must be scheduled|completed|cancelled" });
     return;
   }
-  const updated = await getDb().updateAppointment(req.params.id, { status: body.status });
+  const clinicId = sessionClinicId(req);
+  if (!clinicId) {
+    res.status(403).json({ ok: false, message: "No clinic on this session" });
+    return;
+  }
+  const updated = await getDb().updateAppointment(clinicId, req.params.id, { status: body.status });
   if (!updated) {
     res.status(404).json({ ok: false, message: "appointment not found" });
     return;
@@ -121,7 +137,12 @@ appointmentsRouter.get("/", async (req, res) => {
     res.status(400).json({ ok: false, message: "to must be a real calendar date (yyyy-mm-dd)" });
     return;
   }
-  const all = await getDb().getAppointments();
+  const clinicId = sessionClinicId(req);
+  if (!clinicId) {
+    res.status(403).json({ ok: false, message: "No clinic on this session" });
+    return;
+  }
+  const all = await getDb().getAppointments(clinicId);
   const appointments = all.filter(
     (a) => (!from || a.date >= from) && (!to || a.date <= to),
   );
@@ -137,7 +158,12 @@ appointmentsRouter.get("/revenue", async (req, res) => {
     res.status(400).json({ ok: false, message: "month must be yyyy-MM" });
     return;
   }
-  const all = await getDb().getAppointments();
+  const clinicId = sessionClinicId(req);
+  if (!clinicId) {
+    res.status(403).json({ ok: false, message: "No clinic on this session" });
+    return;
+  }
+  const all = await getDb().getAppointments(clinicId);
   const inMonth = all.filter((a) => a.date.startsWith(month) && a.status !== "cancelled");
   const total = inMonth.reduce((sum, a) => sum + (Number.isFinite(a.fee) ? a.fee : 0), 0);
   res.json({ total, count: inMonth.length });

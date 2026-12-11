@@ -2,26 +2,33 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { api, type User } from "@/lib/api";
+import { api, type ClinicSummary, type User } from "@/lib/api";
 
 interface AuthState {
   user: User | null;
+  clinic: ClinicSummary | null;
+  isAdmin: boolean;
   loading: boolean;
 }
 
 export function useAuth() {
   const router = useRouter();
-  const [state, setState] = useState<AuthState>({ user: null, loading: true });
+  const [state, setState] = useState<AuthState>({
+    user: null,
+    clinic: null,
+    isAdmin: false,
+    loading: true,
+  });
 
   useEffect(() => {
     let alive = true;
     api
       .me()
       .then((r) => {
-        if (alive) setState({ user: r.user, loading: false });
+        if (alive) setState({ user: r.user, clinic: r.clinic, isAdmin: r.isAdmin, loading: false });
       })
       .catch(() => {
-        if (alive) setState({ user: null, loading: false });
+        if (alive) setState({ user: null, clinic: null, isAdmin: false, loading: false });
       });
     return () => {
       alive = false;
@@ -31,7 +38,7 @@ export function useAuth() {
   const login = useCallback(
     async (email: string, password: string) => {
       const r = await api.login(email, password);
-      setState({ user: r.user, loading: false });
+      setState((s) => ({ ...s, user: r.user, clinic: r.clinic, loading: false }));
       router.replace("/dashboard");
     },
     [router],
@@ -43,11 +50,16 @@ export function useAuth() {
     } catch {
       /* ignore */
     }
-    setState({ user: null, loading: false });
+    setState({ user: null, clinic: null, isAdmin: false, loading: false });
     router.replace("/login");
   }, [router]);
 
-  return { ...state, login, logout };
+  return {
+    ...state,
+    isOwner: state.user?.role === "owner",
+    login,
+    logout,
+  };
 }
 
 /** Redirects to /login when the session is invalid. Returns auth state. */

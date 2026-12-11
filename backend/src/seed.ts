@@ -3,6 +3,7 @@ import dotenv from "dotenv";
 import { getDb, getDbMode, initDb } from "./db";
 import { JSON_DB_FILE_PATH } from "./db/jsonRepo";
 import type { CreatePatientInput, PatientStatus } from "./types";
+import { DEMO_CLINIC_ID } from "./types";
 
 dotenv.config();
 
@@ -174,18 +175,51 @@ async function main(): Promise<void> {
     console.log(`[seed] JSON store file: ${JSON_DB_FILE_PATH}`);
   }
 
-  // Seed the demo doctor.
+  // Seed the demo clinic + demo doctor (idempotent).
+  // The demo clinic is a separate tenant (isDemo: true) so the public demo
+  // never mixes with real clinics' data. It is always active (Basic plan,
+  // subscription far in the future) so the demo login never expires.
+  let clinic = await db.getClinicById(DEMO_CLINIC_ID);
+  if (!clinic) {
+    clinic = await db.createClinic({
+      id: DEMO_CLINIC_ID,
+      name: "MoveWell Physiotherapy Studio",
+      slug: "movewell-physiotherapy-studio",
+      doctorName: DOCTOR_NAME,
+      email: DOCTOR_EMAIL,
+      phone: "919876543210",
+      city: "Bhubaneswar",
+      isDemo: true,
+      plan: "basic",
+      planStatus: "active",
+      subscriptionEndsAt: "2099-12-31T00:00:00.000Z",
+    });
+    console.log(`[seed] demo clinic created: ${clinic.name} (${clinic.id})`);
+  } else {
+    console.log(`[seed] demo clinic already present: ${clinic.name} (${clinic.id})`);
+  }
   const passwordHash = await bcrypt.hash(DOCTOR_PASSWORD, 10);
-  const doctor = await db.upsertDoctor({ email: DOCTOR_EMAIL, name: DOCTOR_NAME, passwordHash });
-  console.log(`[seed] doctor upserted: ${doctor.email} (${doctor.name})`);
+  const now = new Date().toISOString();
+  const owner = await db.upsertUser({
+    id: "user-demo",
+    clinicId: clinic.id,
+    name: DOCTOR_NAME,
+    email: DOCTOR_EMAIL,
+    phone: "919876543210",
+    passwordHash,
+    role: "owner",
+    createdAt: now,
+    updatedAt: now,
+  });
+  console.log(`[seed] owner upserted: ${owner.email} (${owner.name})`);
 
-  // Seed patients only when the store is empty (idempotent, safe to rerun).
-  const existing = await db.getPatients();
+  // Seed patients only when the demo clinic is empty (idempotent, safe to rerun).
+  const existing = await db.getPatients(clinic.id);
   if (existing.length > 0) {
     console.log(`[seed] ${existing.length} patient(s) already present, skipping patient seed.`);
   } else {
     for (const p of PATIENTS) {
-      await db.createPatient(p);
+      await db.createPatient(clinic.id, p);
     }
     console.log(`[seed] created ${PATIENTS.length} patients.`);
   }
@@ -193,18 +227,18 @@ async function main(): Promise<void> {
   // Seed appointments from each patient's nextVisit (idempotent: skip when
   // appointments already exist). Past-dated ones are marked completed so the
   // demo has real revenue; today's are scheduled so the dashboard has rows.
-  const existingAppts = await db.getAppointments();
+  const existingAppts = await db.getAppointments(clinic.id);
   if (existingAppts.length > 0) {
     console.log(`[seed] ${existingAppts.length} appointment(s) already present, skipping appointment seed.`);
   } else {
-    const patients = await db.getPatients();
+    const patients = await db.getPatients(clinic.id);
     const today = localDateKey(new Date());
     let created = 0;
     for (const p of patients) {
       const d = new Date(p.nextVisit);
       if (Number.isNaN(d.getTime())) continue;
       const date = localDateKey(d);
-      await db.addAppointment({
+      await db.addAppointment(clinic.id, {
         patientId: p.id,
         patientName: p.name,
         date,

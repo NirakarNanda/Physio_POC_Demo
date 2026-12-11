@@ -97,7 +97,7 @@ function apptChip(status: string) {
 }
 
 export default function DashboardPage() {
-  const { user } = useRequireAuth();
+  const { user, clinic } = useRequireAuth();
   const { theme } = useTheme();
   const isDark = theme === "dark";
   const rootRef = useRef<HTMLDivElement>(null);
@@ -268,18 +268,34 @@ export default function DashboardPage() {
           <div className="flex gap-2.5">
             <Link
               href="/patients?add=1"
-              className="rounded-full bg-ink px-6 py-2.5 text-sm font-semibold text-ivory shadow-soft transition-all hover:-translate-y-0.5 hover:shadow-lift dark:bg-mint-300 dark:text-abyss-950"
+              className={`rounded-full bg-ink px-6 py-2.5 text-sm font-semibold text-ivory shadow-soft transition-all hover:-translate-y-0.5 hover:shadow-lift dark:bg-mint-300 dark:text-abyss-950 ${
+                clinic?.readOnly ? "pointer-events-none opacity-50" : ""
+              }`}
+              aria-disabled={clinic?.readOnly}
             >
               + Add patient
             </Link>
             <button
               onClick={openBooking}
-              className="rounded-full border border-ink/15 bg-white/70 px-6 py-2.5 text-sm font-semibold text-ink transition-all hover:-translate-y-0.5 hover:border-ink/30 dark:border-white/15 dark:bg-white/[0.05] dark:text-white dark:hover:border-white/30"
+              disabled={clinic?.readOnly}
+              className="rounded-full border border-ink/15 bg-white/70 px-6 py-2.5 text-sm font-semibold text-ink transition-all hover:-translate-y-0.5 hover:border-ink/30 disabled:translate-y-0 disabled:opacity-50 dark:border-white/15 dark:bg-white/[0.05] dark:text-white dark:hover:border-white/30"
             >
               Book appointment
             </button>
           </div>
         </div>
+
+        {/* Trial / subscription banner */}
+        {clinic && clinic.plan === "trial" && clinic.planStatus === "active" && clinic.trialDaysLeft !== null && clinic.trialDaysLeft <= 3 && (
+          <div className="mt-6 rounded-2xl border border-amber-900/15 bg-amber-50 px-5 py-4 text-sm font-medium text-amber-900 dark:border-amber-400/20 dark:bg-amber-950/40 dark:text-amber-200" role="status">
+            Your free trial ends in {clinic.trialDaysLeft} day{clinic.trialDaysLeft === 1 ? "" : "s"} — upgrade to Basic (₹399/month) to keep everything running. Pay by UPI and Nirakar will activate it for you.
+          </div>
+        )}
+        {clinic?.readOnly && (
+          <div className="mt-6 rounded-2xl border border-red-900/15 bg-red-50 px-5 py-4 text-sm font-medium text-red-800 dark:border-red-400/20 dark:bg-red-950/40 dark:text-red-200" role="status">
+            Your trial or subscription has expired — the clinic is read-only. Upgrade to Basic (₹399/month) to keep adding patients and appointments. Your data is safe and nothing was deleted.
+          </div>
+        )}
 
         {error && (
           <div

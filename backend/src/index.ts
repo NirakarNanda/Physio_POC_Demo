@@ -7,10 +7,14 @@ import fs from "fs";
 import path from "path";
 import { SESSION_COOKIE_NAME } from "./config";
 import { getDb, getDbMode, initDb } from "./db";
-import { requireAuth } from "./middleware/auth";
+import { requireAuth, requireClinic } from "./middleware/auth";
+import { requireActiveSubscription } from "./middleware/plan";
+import { adminRouter } from "./routes/admin";
 import { appointmentsRouter } from "./routes/appointments";
 import { authRouter } from "./routes/auth";
+import { clinicsRouter } from "./routes/clinics";
 import { patientsRouter } from "./routes/patients";
+import { DEMO_CLINIC_ID } from "./types";
 
 dotenv.config();
 
@@ -67,8 +71,10 @@ function getDbModeSafe(): string {
 }
 
 app.use("/api/auth", authRouter);
-app.use("/api/patients", requireAuth, patientsRouter);
-app.use("/api/appointments", requireAuth, appointmentsRouter);
+app.use("/api/clinics", requireAuth, requireClinic, clinicsRouter);
+app.use("/api/admin", adminRouter);
+app.use("/api/patients", requireAuth, requireClinic, requireActiveSubscription, patientsRouter);
+app.use("/api/appointments", requireAuth, requireClinic, requireActiveSubscription, appointmentsRouter);
 
 // 404 for unknown API routes
 app.use("/api", (_req, res) => {
@@ -100,26 +106,49 @@ async function main(): Promise<void> {
   const db = await initDb();
   const mode = getDbMode();
   const desktopDataDir = (process.env.MOVEWELL_DATA_DIR ?? "").trim();
-  let { doctors, patients } = await db.getCounts();
+  let { users, patients } = await db.getCounts();
   console.log(`[db] mode=${mode}`);
-  console.log(`[db] doctors=${doctors} patients=${patients}`);
-  if (desktopDataDir && doctors === 0) {
+  console.log(`[db] users=${users} patients=${patients}`);
+  if (desktopDataDir && users === 0) {
     // First launch of the desktop app: empty clinic, just a doctor account
-    // so login works out of the box.
+    // so login works out of the box. The desktop clinic is a local demo
+    // clinic (isDemo) — desktop and SaaS do not sync in v1.
     const passwordHash = await bcrypt.hash(DESKTOP_DOCTOR_PASSWORD, 10);
-    await db.upsertDoctor({
-      email: DESKTOP_DOCTOR_EMAIL,
+    const clinic =
+      (await db.getClinicById(DEMO_CLINIC_ID)) ??
+      (await db.createClinic({
+        id: DEMO_CLINIC_ID,
+        name: "MoveWell Physiotherapy Studio",
+        slug: "movewell-physiotherapy-studio",
+        doctorName: "Dr. Arjun Rao",
+        email: DESKTOP_DOCTOR_EMAIL,
+        phone: "919876543210",
+        city: "Bhubaneswar",
+        isDemo: true,
+        plan: "basic",
+        planStatus: "active",
+        subscriptionEndsAt: "2099-12-31T00:00:00.000Z",
+      }));
+    const now = new Date().toISOString();
+    await db.upsertUser({
+      id: "user-demo",
+      clinicId: clinic.id,
       name: "Dr. Arjun Rao",
+      email: DESKTOP_DOCTOR_EMAIL,
+      phone: "919876543210",
       passwordHash,
+      role: "owner",
+      createdAt: now,
+      updatedAt: now,
     });
-    ({ doctors, patients } = await db.getCounts());
+    ({ users, patients } = await db.getCounts());
     console.log(
       `[db] desktop first launch: created default doctor account (${DESKTOP_DOCTOR_EMAIL}) — empty clinic, no demo patients.`
     );
   }
-  if (doctors === 0) {
+  if (users === 0) {
     console.warn(
-      "[db] ⚠️  WARNING: No doctor accounts found — login will fail with 401.\n" +
+      "[db] ⚠️  WARNING: No user accounts found — login will fail with 401.\n" +
         "[db] ⚠️  Run `npm run seed` from the backend folder, then restart the server."
     );
   }

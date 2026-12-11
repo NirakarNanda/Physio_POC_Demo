@@ -23,6 +23,8 @@ export interface Appointment {
   treatment: string;
   status: string;
   fee: number;
+  date?: string;
+  patientId?: string;
 }
 
 export interface NewAppointment {
@@ -42,6 +44,89 @@ export interface RevenueSummary {
 export interface User {
   name: string;
   email: string;
+  role: "owner" | "assistant" | "doctor";
+}
+
+export type Plan = "trial" | "basic";
+export type PlanStatus = "pending" | "active" | "past_due" | "cancelled";
+
+export interface ClinicSummary {
+  id: string;
+  name: string;
+  plan: Plan;
+  planStatus: PlanStatus;
+  trialDaysLeft: number | null;
+  readOnly: boolean;
+  defaultFee: number;
+  isDemo: boolean;
+}
+
+export interface TreatmentFee {
+  name: string;
+  fee: number;
+}
+
+export interface Clinic {
+  id: string;
+  name: string;
+  slug: string;
+  doctorName: string;
+  email: string;
+  phone: string;
+  city: string;
+  state?: string;
+  address?: string;
+  registrationNo?: string;
+  plan: Plan;
+  planStatus: PlanStatus;
+  trialEndsAt: string;
+  subscriptionEndsAt?: string;
+  settings: {
+    defaultFee: number;
+    treatments: TreatmentFee[];
+    workingHours: Record<string, string>;
+    branding: { logoUrl?: string; primaryColor?: string };
+    googleReviewUrl?: string;
+  };
+  sheetRowId?: string;
+  isDemo?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ClinicUser {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: "owner" | "assistant" | "doctor";
+  createdAt: string;
+}
+
+export interface AdminClinic extends Clinic {
+  patientCount: number;
+  sheetStatus: "synced" | "not synced";
+}
+
+export interface ClinicOverview {
+  clinic: Clinic;
+  patientCount: number;
+  appointmentCount: number;
+  monthRevenue: { total: number; count: number };
+  trialDaysLeft: number | null;
+  readOnly: boolean;
+}
+
+export interface Payment {
+  id: string;
+  clinicId: string;
+  amount: number;
+  method: "upi" | "bank";
+  reference?: string;
+  paidAt: string;
+  recordedBy: string;
+  notes?: string;
+  createdAt: string;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -65,17 +150,67 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   login: (email: string, password: string) =>
-    request<{ ok: boolean; user: User }>("/api/auth/login", {
+    request<{ ok: boolean; user: User; clinic: ClinicSummary }>("/api/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),
-  me: () => request<{ ok: boolean; user: User }>("/api/auth/me"),
+  signup: (payload: {
+    clinicName: string;
+    doctorName: string;
+    email: string;
+    phone: string;
+    city: string;
+    password: string;
+  }) =>
+    request<{ ok: boolean; message: string; clinic: { id: string; name: string; planStatus: string } }>(
+      "/api/auth/signup",
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  me: () =>
+    request<{ ok: boolean; user: User; clinic: ClinicSummary | null; isAdmin: boolean }>("/api/auth/me"),
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   changePassword: (currentPassword: string, newPassword: string) =>
     request<{ ok: boolean }>("/api/auth/change-password", {
       method: "POST",
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
+
+  getMyClinic: () => request<{ clinic: Clinic }>("/api/clinics/me"),
+  updateMyClinic: (payload: Record<string, unknown>) =>
+    request<{ clinic: Clinic }>("/api/clinics/me", {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  listUsers: () => request<{ users: ClinicUser[] }>("/api/clinics/users"),
+  createUser: (payload: { name: string; email: string; password: string; phone?: string }) =>
+    request<{ user: ClinicUser }>("/api/clinics/users", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  listAdminClinics: () => request<{ clinics: AdminClinic[] }>("/api/admin/clinics"),
+  getAdminClinic: (id: string) => request<{ clinic: AdminClinic }>(`/api/admin/clinics/${id}`),
+  getAdminOverview: (id: string) =>
+    request<{ overview: ClinicOverview }>(`/api/admin/clinics/${id}/overview`),
+  getAdminPatients: (id: string) =>
+    request<{ patients: Patient[] }>(`/api/admin/clinics/${id}/patients`),
+  getAdminAppointments: (id: string) =>
+    request<{ appointments: Appointment[] }>(`/api/admin/clinics/${id}/appointments`),
+  getAdminPayments: (id: string) =>
+    request<{ payments: Payment[] }>(`/api/admin/clinics/${id}/payments`),
+  approveClinic: (id: string) =>
+    request<{ clinic: Clinic }>(`/api/admin/clinics/${id}/approve`, { method: "POST" }),
+  cancelClinic: (id: string) =>
+    request<{ clinic: Clinic }>(`/api/admin/clinics/${id}/cancel`, { method: "POST" }),
+  recordPayment: (id: string, payload: { amount: number; method: "upi" | "bank"; reference?: string; paidAt?: string; notes?: string }) =>
+    request<{ payment: Payment; clinic: Clinic }>(`/api/admin/clinics/${id}/payments`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  registrySync: () =>
+    request<{ ok: boolean; sheetRows: number; clinics: number; updated: number; pushed: number; errors: string[]; sheetsConfigured: boolean }>(
+      "/api/admin/registry-sync",
+    ),
 
   listPatients: (search = "", status = "") => {
     const q = new URLSearchParams();

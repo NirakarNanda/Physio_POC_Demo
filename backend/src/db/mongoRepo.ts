@@ -1,21 +1,115 @@
 import mongoose, { Schema, model, models } from "mongoose";
 import { randomUUID } from "crypto";
-import type { Appointment, CreatePatientInput, Db, Doctor, Patient, UpdatePatientInput } from "../types";
+import type {
+  Appointment,
+  AuditLog,
+  Clinic,
+  ClinicSettings,
+  CreateAuditLogInput,
+  CreateClinicInput,
+  CreatePatientInput,
+  CreatePaymentInput,
+  Db,
+  Patient,
+  Payment,
+  UpdateClinicInput,
+  UpdatePatientInput,
+  User,
+} from "../types";
+import { DEMO_CLINIC_ID } from "../types";
+import { defaultClinicSettings } from "../lib/clinicDefaults";
+import { storePhone } from "../lib/phones";
 
 // MongoDB-backed implementation. Used when MONGODB_URI is set and reachable.
+// Every record query is scoped by clinicId — tenancy comes from the session.
+// Schema: DB_DESIGN.md (6 collections, compound indexes, soft deletes).
 
-const doctorSchema = new Schema<Doctor>(
+const treatmentFeeSchema = new Schema(
   {
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     name: { type: String, required: true },
-    passwordHash: { type: String, required: true },
+    fee: { type: Number, required: true },
   },
-  { versionKey: false }
+  { _id: false },
+);
+
+const clinicSettingsSchema = new Schema(
+  {
+    defaultFee: { type: Number, required: true, default: 500 },
+    treatments: { type: [treatmentFeeSchema], default: [] },
+    workingHours: { type: Schema.Types.Mixed, default: {} },
+    branding: {
+      logoUrl: { type: String },
+      primaryColor: { type: String },
+      _id: false,
+    },
+    googleReviewUrl: { type: String },
+  },
+  { _id: false },
+);
+
+const clinicSchema = new Schema<Clinic>(
+  {
+    id: { type: String, required: true, unique: true },
+    name: { type: String, required: true },
+    slug: { type: String, sparse: true, lowercase: true, trim: true },
+    doctorName: { type: String, required: true },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    phone: { type: String, required: true },
+    city: { type: String, required: true },
+    state: { type: String },
+    address: { type: String },
+    registrationNo: { type: String },
+    plan: { type: String, enum: ["trial", "basic"], required: true },
+    planStatus: { type: String, enum: ["pending", "active", "past_due", "cancelled"], required: true },
+    trialEndsAt: { type: String, default: "" },
+    subscriptionEndsAt: { type: String },
+    settings: { type: clinicSettingsSchema, required: true },
+    sheetRowId: { type: String },
+    isDemo: { type: Boolean, default: false },
+    createdAt: { type: String, required: true },
+    updatedAt: { type: String, required: true },
+  },
+  { versionKey: false },
+);
+clinicSchema.index({ slug: 1 }, { unique: true, sparse: true });
+clinicSchema.index({ planStatus: 1, createdAt: -1 });
+
+const userSchema = new Schema<User>(
+  {
+    id: { type: String, required: true, unique: true },
+    clinicId: { type: String, required: true, index: true },
+    name: { type: String, required: true },
+    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    phone: { type: String, required: true, default: "" },
+    passwordHash: { type: String, required: true },
+    role: { type: String, enum: ["owner", "assistant", "doctor"], required: true, default: "owner" },
+    createdAt: { type: String, required: true },
+    updatedAt: { type: String, required: true },
+  },
+  { versionKey: false },
+);
+userSchema.index({ clinicId: 1, email: 1 });
+userSchema.index({ clinicId: 1, role: 1 });
+
+const ptReportSchema = new Schema(
+  {
+    height: { type: Number },
+    weight: { type: Number },
+    observation: { type: String },
+    advice: { type: String },
+    electrotherapy: { type: [String], default: undefined },
+    exerciseTherapy: { type: [String], default: undefined },
+    painScore: { type: Number },
+    duration: { type: String },
+    reps: { type: String },
+  },
+  { _id: false },
 );
 
 const patientSchema = new Schema<Patient>(
   {
     id: { type: String, required: true, unique: true },
+    clinicId: { type: String, required: true, index: true },
     name: { type: String, required: true },
     age: { type: Number, required: true },
     phone: { type: String, required: true },
@@ -24,19 +118,23 @@ const patientSchema = new Schema<Patient>(
     status: { type: String, enum: ["active", "completed", "follow-up"], required: true },
     nextVisit: { type: String, required: true },
     notes: { type: String, default: "" },
+    ptReport: { type: ptReportSchema },
+    syncState: { type: String, enum: ["PENDING", "SYNCED", "FAILED"], required: true, default: "PENDING" },
+    syncError: { type: String },
+    deletedAt: { type: String },
     createdAt: { type: String, required: true },
+    updatedAt: { type: String, required: true },
   },
-  { versionKey: false }
+  { versionKey: false },
 );
-
-const DoctorModel: mongoose.Model<Doctor> =
-  (models.Doctor as mongoose.Model<Doctor> | undefined) ?? model<Doctor>("Doctor", doctorSchema);
-const PatientModel: mongoose.Model<Patient> =
-  (models.Patient as mongoose.Model<Patient> | undefined) ?? model<Patient>("Patient", patientSchema);
+patientSchema.index({ clinicId: 1, createdAt: -1 });
+patientSchema.index({ clinicId: 1, phone: 1 });
+patientSchema.index({ clinicId: 1, status: 1 });
 
 const appointmentSchema = new Schema<Appointment>(
   {
     id: { type: String, required: true, unique: true },
+    clinicId: { type: String, required: true, index: true },
     patientId: { type: String, required: true },
     patientName: { type: String, required: true },
     date: { type: String, required: true },
@@ -45,35 +143,146 @@ const appointmentSchema = new Schema<Appointment>(
     fee: { type: Number, required: true },
     status: { type: String, enum: ["scheduled", "completed", "cancelled"], required: true },
     createdAt: { type: String, required: true },
+    updatedAt: { type: String, required: true },
   },
-  { versionKey: false }
+  { versionKey: false },
 );
+appointmentSchema.index({ clinicId: 1, date: 1 });
+appointmentSchema.index({ clinicId: 1, patientId: 1 });
 
+const paymentSchema = new Schema<Payment>(
+  {
+    id: { type: String, required: true, unique: true },
+    clinicId: { type: String, required: true, index: true },
+    amount: { type: Number, required: true },
+    method: { type: String, enum: ["upi", "bank"], required: true },
+    reference: { type: String },
+    paidAt: { type: String, required: true },
+    recordedBy: { type: String, required: true },
+    notes: { type: String },
+    createdAt: { type: String, required: true },
+  },
+  { versionKey: false },
+);
+paymentSchema.index({ clinicId: 1, paidAt: -1 });
+
+const auditLogSchema = new Schema<AuditLog>(
+  {
+    id: { type: String, required: true, unique: true },
+    actorEmail: { type: String, required: true },
+    actorRole: { type: String, enum: ["admin", "doctor"], required: true },
+    clinicId: { type: String },
+    action: { type: String, required: true },
+    entityType: { type: String },
+    entityId: { type: String },
+    createdAt: { type: String, required: true },
+  },
+  { versionKey: false },
+);
+auditLogSchema.index({ clinicId: 1, createdAt: -1 });
+auditLogSchema.index({ actorEmail: 1, createdAt: -1 });
+
+const ClinicModel: mongoose.Model<Clinic> =
+  (models.Clinic as mongoose.Model<Clinic> | undefined) ?? model<Clinic>("Clinic", clinicSchema);
+const UserModel: mongoose.Model<User> =
+  (models.User as mongoose.Model<User> | undefined) ?? model<User>("User", userSchema);
+const PatientModel: mongoose.Model<Patient> =
+  (models.Patient as mongoose.Model<Patient> | undefined) ?? model<Patient>("Patient", patientSchema);
 const AppointmentModel: mongoose.Model<Appointment> =
   (models.Appointment as mongoose.Model<Appointment> | undefined) ??
   model<Appointment>("Appointment", appointmentSchema);
+const PaymentModel: mongoose.Model<Payment> =
+  (models.Payment as mongoose.Model<Payment> | undefined) ?? model<Payment>("Payment", paymentSchema);
+const AuditLogModel: mongoose.Model<AuditLog> =
+  (models.AuditLog as mongoose.Model<AuditLog> | undefined) ??
+  model<AuditLog>("AuditLog", auditLogSchema);
 
-function toAppointment(doc: unknown): Appointment {
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+/** nextVisit is a yyyy-mm-dd calendar date (DB_DESIGN.md §6). */
+function toVisitDate(v: string): string {
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return v;
+  return d.toISOString().slice(0, 10);
+}
+
+function toSettings(raw: unknown): ClinicSettings {
+  const d = (raw ?? {}) as Record<string, unknown>;
+  const defaults = defaultClinicSettings();
+  const treatments = Array.isArray(d.treatments)
+    ? (d.treatments as Record<string, unknown>[])
+        .filter((t) => typeof t.name === "string" && t.name.trim())
+        .map((t) => ({ name: String(t.name), fee: Number(t.fee) || 0 }))
+    : defaults.treatments;
+  return {
+    defaultFee: Number.isFinite(Number(d.defaultFee)) ? Number(d.defaultFee) : defaults.defaultFee,
+    treatments,
+    workingHours:
+      d.workingHours && typeof d.workingHours === "object"
+        ? (d.workingHours as Record<string, string>)
+        : defaults.workingHours,
+    branding: {
+      logoUrl: (d.branding as Record<string, unknown>)?.logoUrl
+        ? String((d.branding as Record<string, unknown>).logoUrl)
+        : undefined,
+      primaryColor: (d.branding as Record<string, unknown>)?.primaryColor
+        ? String((d.branding as Record<string, unknown>).primaryColor)
+        : undefined,
+    },
+    googleReviewUrl: d.googleReviewUrl ? String(d.googleReviewUrl) : undefined,
+  };
+}
+
+function toClinic(doc: unknown): Clinic {
   const d = doc as Record<string, unknown>;
-  const status =
-    d.status === "completed" || d.status === "cancelled" ? d.status : "scheduled";
+  const createdAt = String(d.createdAt ?? nowIso());
   return {
     id: String(d.id),
-    patientId: String(d.patientId),
-    patientName: String(d.patientName),
-    date: String(d.date),
-    time: String(d.time),
-    treatment: String(d.treatment ?? "General Checkup"),
-    fee: Number(d.fee ?? 0),
-    status,
-    createdAt: String(d.createdAt),
+    name: String(d.name),
+    slug: String(d.slug ?? ""),
+    doctorName: String(d.doctorName),
+    email: String(d.email),
+    phone: String(d.phone),
+    city: String(d.city),
+    state: d.state ? String(d.state) : undefined,
+    address: d.address ? String(d.address) : undefined,
+    registrationNo: d.registrationNo ? String(d.registrationNo) : undefined,
+    plan: d.plan === "basic" ? "basic" : "trial",
+    planStatus: (d.planStatus as Clinic["planStatus"]) ?? "pending",
+    trialEndsAt: String(d.trialEndsAt ?? ""),
+    subscriptionEndsAt: d.subscriptionEndsAt ? String(d.subscriptionEndsAt) : undefined,
+    settings: toSettings(d.settings),
+    sheetRowId: d.sheetRowId ? String(d.sheetRowId) : undefined,
+    isDemo: d.isDemo === true,
+    createdAt,
+    updatedAt: String(d.updatedAt ?? createdAt),
+  };
+}
+
+function toUser(doc: unknown): User {
+  const d = doc as Record<string, unknown>;
+  const createdAt = String(d.createdAt ?? nowIso());
+  return {
+    id: String(d.id ?? randomUUID()),
+    clinicId: String(d.clinicId ?? DEMO_CLINIC_ID),
+    name: String(d.name),
+    email: String(d.email),
+    phone: String(d.phone ?? ""),
+    passwordHash: String(d.passwordHash),
+    role: (d.role as User["role"]) ?? "owner",
+    createdAt,
+    updatedAt: String(d.updatedAt ?? createdAt),
   };
 }
 
 function toPatient(doc: unknown): Patient {
   const d = doc as Record<string, unknown>;
+  const createdAt = String(d.createdAt ?? nowIso());
   return {
     id: String(d.id),
+    clinicId: String(d.clinicId ?? DEMO_CLINIC_ID),
     name: String(d.name),
     age: Number(d.age),
     phone: String(d.phone),
@@ -82,9 +291,52 @@ function toPatient(doc: unknown): Patient {
     status: (d.status as Patient["status"]) ?? "active",
     nextVisit: String(d.nextVisit),
     notes: String(d.notes ?? ""),
+    ptReport: d.ptReport ? (d.ptReport as Patient["ptReport"]) : undefined,
+    syncState: (d.syncState as Patient["syncState"]) ?? "PENDING",
+    syncError: d.syncError ? String(d.syncError) : undefined,
+    deletedAt: d.deletedAt ? String(d.deletedAt) : undefined,
+    createdAt,
+    updatedAt: String(d.updatedAt ?? createdAt),
+  };
+}
+
+function toAppointment(doc: unknown): Appointment {
+  const d = doc as Record<string, unknown>;
+  const status =
+    d.status === "completed" || d.status === "cancelled" ? d.status : "scheduled";
+  const createdAt = String(d.createdAt ?? nowIso());
+  return {
+    id: String(d.id),
+    clinicId: String(d.clinicId ?? DEMO_CLINIC_ID),
+    patientId: String(d.patientId),
+    patientName: String(d.patientName),
+    date: String(d.date),
+    time: String(d.time),
+    treatment: String(d.treatment ?? "General Checkup"),
+    fee: Number(d.fee ?? 0),
+    status,
+    createdAt,
+    updatedAt: String(d.updatedAt ?? createdAt),
+  };
+}
+
+function toPayment(doc: unknown): Payment {
+  const d = doc as Record<string, unknown>;
+  return {
+    id: String(d.id),
+    clinicId: String(d.clinicId),
+    amount: Number(d.amount),
+    method: (d.method as Payment["method"]) ?? "upi",
+    reference: d.reference ? String(d.reference) : undefined,
+    paidAt: String(d.paidAt),
+    recordedBy: String(d.recordedBy),
+    notes: d.notes ? String(d.notes) : undefined,
     createdAt: String(d.createdAt),
   };
 }
+
+/** Soft-deleted patients are invisible to every read. */
+const NOT_DELETED = { deletedAt: { $exists: false } } as const;
 
 export class MongoDb implements Db {
   readonly mode = "mongo" as const;
@@ -95,90 +347,267 @@ export class MongoDb implements Db {
     await mongoose.connect(this.uri, { serverSelectionTimeoutMS: 5000 });
   }
 
-  async getDoctorByEmail(email: string): Promise<Doctor | null> {
-    const doc = await DoctorModel.findOne({ email: email.toLowerCase() }).lean();
+  // ── Clinics ──────────────────────────────────────────────────────────
+
+  async getClinicById(id: string): Promise<Clinic | null> {
+    const doc = await ClinicModel.findOne({ id }).lean();
+    return doc ? toClinic(doc) : null;
+  }
+
+  async getClinicByEmail(email: string): Promise<Clinic | null> {
+    const doc = await ClinicModel.findOne({ email: email.toLowerCase() }).lean();
+    return doc ? toClinic(doc) : null;
+  }
+
+  async getClinicBySlug(slug: string): Promise<Clinic | null> {
+    if (!slug) return null;
+    const doc = await ClinicModel.findOne({ slug: slug.toLowerCase() }).lean();
+    return doc ? toClinic(doc) : null;
+  }
+
+  async listClinics(): Promise<Clinic[]> {
+    const docs = await ClinicModel.find({}).lean();
+    return docs.map(toClinic).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async createClinic(input: CreateClinicInput): Promise<Clinic> {
+    const now = nowIso();
+    const clinic: Clinic = {
+      id: input.id ?? randomUUID(),
+      name: input.name,
+      slug: (input.slug ?? "").toLowerCase(),
+      doctorName: input.doctorName,
+      email: input.email.toLowerCase(),
+      phone: storePhone(input.phone),
+      city: input.city,
+      state: input.state || undefined,
+      address: input.address || undefined,
+      registrationNo: input.registrationNo || undefined,
+      plan: input.plan ?? "trial",
+      planStatus: input.planStatus ?? "pending",
+      trialEndsAt: input.trialEndsAt ?? "", // starts at approval, not signup
+      subscriptionEndsAt: input.subscriptionEndsAt || undefined,
+      settings: { ...defaultClinicSettings(), ...(input.settings ?? {}) },
+      isDemo: input.isDemo ?? false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    await new ClinicModel(clinic).save();
+    return clinic;
+  }
+
+  async updateClinic(id: string, patch: UpdateClinicInput): Promise<Clinic | null> {
+    const set: Record<string, unknown> = { ...patch, updatedAt: nowIso() };
+    if (typeof set.phone === "string") set.phone = storePhone(set.phone);
+    if (typeof set.slug === "string") set.slug = set.slug.toLowerCase();
+    const doc = await ClinicModel.findOneAndUpdate({ id }, { $set: set }, { new: true }).lean();
+    return doc ? toClinic(doc) : null;
+  }
+
+  async deleteClinic(id: string): Promise<boolean> {
+    const res = await ClinicModel.deleteOne({ id });
+    return res.deletedCount > 0;
+  }
+
+  // ── Users (clinic login) ─────────────────────────────────────────────
+
+  async getUserByEmail(email: string): Promise<User | null> {
+    const doc = await UserModel.findOne({ email: email.toLowerCase() }).lean();
     if (!doc) return null;
-    return { email: doc.email, name: doc.name, passwordHash: doc.passwordHash };
+    return toUser(doc);
   }
 
-  async upsertDoctor(doctor: Doctor): Promise<Doctor> {
-    await DoctorModel.updateOne(
-      { email: doctor.email.toLowerCase() },
-      { $set: { email: doctor.email.toLowerCase(), name: doctor.name, passwordHash: doctor.passwordHash } },
-      { upsert: true }
+  async createUser(user: User): Promise<User> {
+    const existing = await UserModel.findOne({ email: user.email.toLowerCase() }).lean();
+    if (existing) {
+      const err = new Error("A user with this email already exists") as Error & { code: string };
+      err.code = "DUPLICATE_EMAIL";
+      throw err;
+    }
+    await new UserModel(user).save();
+    return user;
+  }
+
+  async upsertUser(user: User): Promise<User> {
+    const now = nowIso();
+    await UserModel.updateOne(
+      { email: user.email.toLowerCase() },
+      {
+        $set: {
+          id: user.id,
+          clinicId: user.clinicId,
+          name: user.name,
+          email: user.email.toLowerCase(),
+          phone: storePhone(user.phone ?? ""),
+          passwordHash: user.passwordHash,
+          role: user.role ?? "owner",
+          updatedAt: now,
+        },
+        $setOnInsert: { createdAt: user.createdAt || now },
+      },
+      { upsert: true },
     );
-    return doctor;
+    return { ...user, updatedAt: now };
   }
 
-  async getPatients(): Promise<Patient[]> {
-    const docs = await PatientModel.find({}).lean();
-    return docs.map(toPatient).sort((a, b) => a.name.localeCompare(b.name));
+  async listUsers(clinicId: string): Promise<User[]> {
+    const docs = await UserModel.find({ clinicId }).sort({ createdAt: 1 }).lean();
+    return docs.map(toUser);
   }
 
-  async getPatientById(id: string): Promise<Patient | null> {
-    const doc = await PatientModel.findOne({ id }).lean();
+  // ── Patients (clinic-scoped, soft-deleted excluded) ──────────────────
+
+  async getPatients(clinicId: string): Promise<Patient[]> {
+    const docs = await PatientModel.find({ clinicId, ...NOT_DELETED })
+      .sort({ createdAt: -1 })
+      .lean();
+    return docs.map(toPatient);
+  }
+
+  async countPatients(clinicId: string): Promise<number> {
+    return PatientModel.countDocuments({ clinicId, ...NOT_DELETED });
+  }
+
+  async getPatientById(clinicId: string, id: string): Promise<Patient | null> {
+    const doc = await PatientModel.findOne({ clinicId, id, ...NOT_DELETED }).lean();
     return doc ? toPatient(doc) : null;
   }
 
-  async createPatient(input: CreatePatientInput): Promise<Patient> {
+  async createPatient(clinicId: string, input: CreatePatientInput): Promise<Patient> {
+    const now = nowIso();
     const doc = new PatientModel({
       id: randomUUID(),
+      clinicId,
       name: input.name,
       age: input.age,
-      phone: input.phone,
+      phone: storePhone(input.phone),
       email: input.email || undefined,
       treatment: input.treatment,
       status: input.status,
-      nextVisit: input.nextVisit,
+      nextVisit: toVisitDate(input.nextVisit),
       notes: input.notes,
-      createdAt: new Date().toISOString(),
+      syncState: "PENDING",
+      createdAt: now,
+      updatedAt: now,
     });
     await doc.save();
     return toPatient(doc.toObject());
   }
 
-  async updatePatient(id: string, patch: UpdatePatientInput): Promise<Patient | null> {
-    const doc = await PatientModel.findOneAndUpdate({ id }, { $set: { ...patch } }, { new: true }).lean();
+  async updatePatient(
+    clinicId: string,
+    id: string,
+    patch: UpdatePatientInput,
+  ): Promise<Patient | null> {
+    const set: Record<string, unknown> = { ...patch, updatedAt: nowIso() };
+    if (typeof set.phone === "string") set.phone = storePhone(set.phone);
+    if (typeof set.nextVisit === "string") set.nextVisit = toVisitDate(set.nextVisit);
+    const doc = await PatientModel.findOneAndUpdate(
+      { clinicId, id, ...NOT_DELETED },
+      { $set: set },
+      { new: true },
+    ).lean();
     return doc ? toPatient(doc) : null;
   }
 
-  async deletePatient(id: string): Promise<boolean> {
-    const res = await PatientModel.deleteOne({ id });
-    return res.deletedCount > 0;
+  async deletePatient(clinicId: string, id: string): Promise<boolean> {
+    // Soft delete — the row stays, deletedAt marks it gone.
+    const doc = await PatientModel.findOneAndUpdate(
+      { clinicId, id, ...NOT_DELETED },
+      { $set: { deletedAt: nowIso(), updatedAt: nowIso() } },
+      { new: true },
+    ).lean();
+    return doc !== null;
   }
 
-  async getAppointments(): Promise<Appointment[]> {
-    const docs = await AppointmentModel.find({}).lean();
+  // ── Appointments (clinic-scoped) ─────────────────────────────────────
+
+  async getAppointments(clinicId: string): Promise<Appointment[]> {
+    const docs = await AppointmentModel.find({ clinicId }).lean();
     return docs
       .map(toAppointment)
       .sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`));
   }
 
-  async addAppointment(a: Omit<Appointment, "id" | "createdAt">): Promise<Appointment> {
+  async addAppointment(
+    clinicId: string,
+    a: Omit<Appointment, "id" | "clinicId" | "createdAt" | "updatedAt">,
+  ): Promise<Appointment> {
+    const now = nowIso();
     const doc = new AppointmentModel({
       ...a,
+      clinicId,
       id: randomUUID(),
-      createdAt: new Date().toISOString(),
+      createdAt: now,
+      updatedAt: now,
     });
     await doc.save();
     return toAppointment(doc.toObject());
   }
 
-  async updateAppointment(id: string, patch: Partial<Appointment>): Promise<Appointment | null> {
+  async updateAppointment(
+    clinicId: string,
+    id: string,
+    patch: Partial<Appointment>,
+  ): Promise<Appointment | null> {
     const doc = await AppointmentModel.findOneAndUpdate(
-      { id },
-      { $set: { ...patch } },
-      { new: true }
+      { clinicId, id },
+      { $set: { ...patch, updatedAt: nowIso() } },
+      { new: true },
     ).lean();
     return doc ? toAppointment(doc) : null;
   }
 
-  async getCounts(): Promise<{ doctors: number; patients: number }> {
-    const [doctors, patients] = await Promise.all([
-      DoctorModel.countDocuments(),
-      PatientModel.countDocuments(),
+  // ── Payments ─────────────────────────────────────────────────────────
+
+  async listPayments(clinicId: string): Promise<Payment[]> {
+    const docs = await PaymentModel.find({ clinicId }).sort({ paidAt: -1 }).lean();
+    return docs.map(toPayment);
+  }
+
+  async addPayment(
+    clinicId: string,
+    input: CreatePaymentInput,
+    recordedBy: string,
+  ): Promise<Payment> {
+    const doc = new PaymentModel({
+      id: randomUUID(),
+      clinicId,
+      amount: Math.round(input.amount),
+      method: input.method,
+      reference: input.reference || undefined,
+      paidAt: input.paidAt,
+      recordedBy,
+      notes: input.notes || undefined,
+      createdAt: nowIso(),
+    });
+    await doc.save();
+    return toPayment(doc.toObject());
+  }
+
+  // ── Audit logs ───────────────────────────────────────────────────────
+
+  async addAuditLog(input: CreateAuditLogInput): Promise<AuditLog> {
+    const entry: AuditLog = {
+      id: randomUUID(),
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      clinicId: input.clinicId || undefined,
+      action: input.action,
+      entityType: input.entityType || undefined,
+      entityId: input.entityId || undefined,
+      createdAt: nowIso(),
+    };
+    await new AuditLogModel(entry).save();
+    return entry;
+  }
+
+  async getCounts(): Promise<{ users: number; patients: number }> {
+    const [users, patients] = await Promise.all([
+      UserModel.countDocuments(),
+      PatientModel.countDocuments({ ...NOT_DELETED }),
     ]);
-    return { doctors, patients };
+    return { users, patients };
   }
 
   async close(): Promise<void> {

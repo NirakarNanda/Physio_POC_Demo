@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import ThemeProvider from "@/components/theme/ThemeProvider";
-import SettingsProvider from "@/lib/settings";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -41,9 +40,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="flex min-h-full flex-col bg-white text-slate-900 dark:bg-abyss-950 dark:text-mint-50">
-        <ThemeProvider>
-          <SettingsProvider>{children}</SettingsProvider>
-        </ThemeProvider>
+        <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>
   );

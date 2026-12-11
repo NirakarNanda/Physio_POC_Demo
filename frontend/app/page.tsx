@@ -139,7 +139,13 @@ export default function LandingPage() {
               href="/login"
               className="hidden text-sm font-medium text-[#23403d]/70 underline-offset-4 transition-colors hover:text-[#23403d] hover:underline sm:block dark:text-white/70 dark:hover:text-white"
             >
-              Doctor Login
+              Clinic Login
+            </Link>
+            <Link
+              href="/signup"
+              className="hidden rounded-full bg-[#23403d] px-5 py-2.5 text-sm font-semibold text-[#fbf9f5] shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lift sm:block dark:bg-mint-300 dark:text-abyss-950"
+            >
+              Register your clinic
             </Link>
             <ThemeToggle />
           </div>
@@ -175,10 +181,16 @@ export default function LandingPage() {
                 href="/login"
                 className="group inline-flex items-center gap-3 rounded-full bg-[#23403d] py-4 pl-9 pr-7 text-[15px] font-semibold tracking-wide text-[#fbf9f5] shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lift dark:bg-mint-300 dark:text-abyss-950"
               >
-                Doctor Login
+                Clinic Login
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="transition-transform duration-300 group-hover:translate-x-1">
                   <path d="M5 12h14M13 6l6 6-6 6" />
                 </svg>
+              </Link>
+              <Link
+                href="/signup"
+                className="text-sm font-semibold text-[#23403d]/70 underline decoration-[#23403d]/25 underline-offset-8 transition-colors hover:text-[#23403d] hover:decoration-[#23403d]/60 dark:text-white/60 dark:decoration-white/25 dark:hover:text-white"
+              >
+                Register your clinic
               </Link>
               <a
                 href="#practices"
@@ -310,12 +322,19 @@ export default function LandingPage() {
               href="/login"
               className="group inline-flex items-center gap-3 rounded-full bg-[#23403d] py-4 pl-9 pr-7 text-[15px] font-semibold tracking-wide text-[#fbf9f5] shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lift dark:bg-mint-300 dark:text-abyss-950"
             >
-              Doctor Login
+              Clinic Login
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="transition-transform duration-300 group-hover:translate-x-1">
                 <path d="M5 12h14M13 6l6 6-6 6" />
               </svg>
             </Link>
           </div>
+          <p className="mt-5 text-sm text-[#23403d]/60 dark:text-white/50">
+            Running a physiotherapy clinic?{" "}
+            <Link href="/signup" className="font-semibold text-[#23403d] underline decoration-[#23403d]/30 underline-offset-4 hover:decoration-[#23403d] dark:text-white dark:decoration-white/30 dark:hover:decoration-white">
+              Register your clinic
+            </Link>{" "}
+            — 7-day free trial, approved within a day.
+          </p>
           <p className="mt-5 text-[10.5px] font-medium uppercase tracking-[0.24em] text-[#23403d]/40 dark:text-white/35">
             Demo POC
           </p>

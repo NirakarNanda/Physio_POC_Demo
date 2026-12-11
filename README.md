@@ -104,6 +104,23 @@ with a warning — **seed and server must use the same store**, or login 401s.
 
 Patient fields: `name, age, phone, email?, treatment, status (active|completed|follow-up), nextVisit, notes`.
 
+## Multi-clinic SaaS (v1)
+
+The POC is now a multi-clinic subscription product. Full spec: [SAAS_PLAN.md](./SAAS_PLAN.md); database spec: [DB_DESIGN.md](./DB_DESIGN.md).
+
+- **Clinic Login, not doctor login.** The clinic is the account. The owner (doctor who signed up) or an assistant signs in with their own email + password on the same page. Assistants feed data day to day (dashboard/patients/appointments, full CRUD) but cannot change settings, clinic profile, team, plan or billing — enforced in the backend (`requireRole("owner")`) and hidden in the UI.
+- **Approval gate.** `POST /api/auth/signup` creates a pending clinic (7-day trial starts on approval, not signup). Login refuses pending/cancelled clinics with 403 "awaiting approval". Approve from the developer dashboard or the Google Sheet registry.
+- **Plans.** Trial 7 days (full features) → Basic ₹399/mo. Payments are manual UPI in v1 — Nirakar records them from the developer dashboard (`POST /api/admin/clinics/:id/payments`), which activates/extends Basic by 30 days. Expired trial / past_due → read-only (GETs allowed, writes 402).
+- **Developer dashboard** (`/admin`, super-admin only): all clinics with status pills and trial countdowns, approve/cancel, drill into any clinic's patients/appointments/revenue (read-only), record payments, "Sync from sheet". Every admin action is audit-logged.
+- **Tenancy.** Every record is scoped by `clinicId`; `/:id` lookups are `findOne({ clinicId, id })`. Admin reads bypass tenancy only through explicit `asAdmin` service functions, audit-logged. Patients are soft-deleted (`deletedAt`).
+- **Sheet registry.** Signup writes a row (best-effort) to the Google Sheet via Apps Script; `GET /api/admin/registry-sync` pulls sheet rows and pushes missing clinics. See [google-apps-script/Code.gs](./google-apps-script/Code.gs). The backend tolerates an unset `APPS_SCRIPT_URL` — signup never blocks on the sheet.
+
+### SaaS env (backend/.env)
+
+- `ADMIN_EMAILS` — comma-separated developer (super-admin) emails for `/api/admin` and `/admin`; falls back to `ADMIN_EMAIL`.
+- `APPS_SCRIPT_URL` — Apps Script web-app `/exec` URL for the clinic registry (optional; signup works without it).
+- `REQUIRE_MONGO=true` — hosted SaaS: fail loudly at boot if Atlas is unreachable instead of silently falling back to the JSON file.
+
 ## Rename map (to rebrand this POC for a real clinic)
 
 | Replace | Where |

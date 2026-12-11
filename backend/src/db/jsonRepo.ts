@@ -1,9 +1,29 @@
 import { randomUUID } from "crypto";
 import fs from "fs";
 import path from "path";
-import type { Appointment, CreatePatientInput, Db, Doctor, Patient, UpdatePatientInput } from "../types";
+import type {
+  Appointment,
+  AuditLog,
+  Clinic,
+  ClinicSettings,
+  CreateAuditLogInput,
+  CreateClinicInput,
+  CreatePatientInput,
+  CreatePaymentInput,
+  Db,
+  Patient,
+  Payment,
+  UpdateClinicInput,
+  UpdatePatientInput,
+  User,
+} from "../types";
+import { DEMO_CLINIC_ID } from "../types";
+import { defaultClinicSettings } from "../lib/clinicDefaults";
+import { storePhone } from "../lib/phones";
 
 // Offline fallback store: in-memory with persistence to a db.json file.
+// Same shapes as the Mongo implementation (DB_DESIGN.md) — desktop runs a
+// single local clinic only; desktop and SaaS do not sync in v1.
 //
 // The path is anchored to THIS module's location, never process.cwd(). This
 // file lives at src/db/jsonRepo.ts under `tsx` dev and at dist/db/jsonRepo.js
@@ -61,18 +81,106 @@ function maybeBackup(): void {
 }
 
 interface FileDbShape {
-  doctors: Doctor[];
+  clinics: Clinic[];
+  users: User[];
   patients: Patient[];
   appointments: Appointment[];
+  payments: Payment[];
+  auditLogs: AuditLog[];
 }
 
 function newId(): string {
   return randomUUID();
 }
 
-function toPatient(raw: Record<string, unknown>): Patient {
+function nowIso(): string {
+  return new Date().toISOString();
+}
+
+/** nextVisit is a yyyy-mm-dd calendar date (DB_DESIGN.md §6). */
+function toVisitDate(v: string): string {
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return v;
+  return d.toISOString().slice(0, 10);
+}
+
+function toSettings(raw: unknown): ClinicSettings {
+  const d = (raw ?? {}) as Record<string, unknown>;
+  const defaults = defaultClinicSettings();
+  const treatments = Array.isArray(d.treatments)
+    ? (d.treatments as Record<string, unknown>[])
+        .filter((t) => typeof t.name === "string" && t.name.trim())
+        .map((t) => ({ name: String(t.name), fee: Number(t.fee) || 0 }))
+    : defaults.treatments;
+  return {
+    defaultFee: Number.isFinite(Number(d.defaultFee)) ? Number(d.defaultFee) : defaults.defaultFee,
+    treatments,
+    workingHours:
+      d.workingHours && typeof d.workingHours === "object"
+        ? (d.workingHours as Record<string, string>)
+        : defaults.workingHours,
+    branding: {
+      logoUrl: (d.branding as Record<string, unknown>)?.logoUrl
+        ? String((d.branding as Record<string, unknown>).logoUrl)
+        : undefined,
+      primaryColor: (d.branding as Record<string, unknown>)?.primaryColor
+        ? String((d.branding as Record<string, unknown>).primaryColor)
+        : undefined,
+    },
+    googleReviewUrl: d.googleReviewUrl ? String(d.googleReviewUrl) : undefined,
+  };
+}
+
+function toClinic(raw: Record<string, unknown>): Clinic {
+  const createdAt = String(raw.createdAt ?? nowIso());
   return {
     id: String(raw.id ?? newId()),
+    name: String(raw.name ?? ""),
+    slug: String(raw.slug ?? ""),
+    doctorName: String(raw.doctorName ?? ""),
+    email: String(raw.email ?? "").toLowerCase(),
+    // Legacy stores kept the old top-level defaultFee — fold it into settings.
+    phone: String(raw.phone ?? ""),
+    city: String(raw.city ?? ""),
+    state: raw.state ? String(raw.state) : undefined,
+    address: raw.address ? String(raw.address) : undefined,
+    registrationNo: raw.registrationNo ? String(raw.registrationNo) : undefined,
+    plan: raw.plan === "basic" ? "basic" : "trial",
+    planStatus: (raw.planStatus as Clinic["planStatus"]) ?? "pending",
+    trialEndsAt: String(raw.trialEndsAt ?? ""),
+    subscriptionEndsAt: raw.subscriptionEndsAt ? String(raw.subscriptionEndsAt) : undefined,
+    settings: toSettings(
+      raw.settings ??
+        (raw.defaultFee !== undefined ? { defaultFee: raw.defaultFee } : undefined),
+    ),
+    sheetRowId: raw.sheetRowId ? String(raw.sheetRowId) : undefined,
+    isDemo: raw.isDemo === true,
+    createdAt,
+    updatedAt: String(raw.updatedAt ?? createdAt),
+  };
+}
+
+function toUser(raw: Record<string, unknown>): User {
+  const createdAt = String(raw.createdAt ?? nowIso());
+  return {
+    id: String(raw.id ?? newId()),
+    // Legacy doctors (pre-multi-tenancy) belong to the demo clinic.
+    clinicId: String(raw.clinicId ?? DEMO_CLINIC_ID),
+    name: String(raw.name ?? ""),
+    email: String(raw.email ?? "").toLowerCase(),
+    phone: String(raw.phone ?? ""),
+    passwordHash: String(raw.passwordHash ?? ""),
+    role: (raw.role as User["role"]) ?? "owner",
+    createdAt,
+    updatedAt: String(raw.updatedAt ?? createdAt),
+  };
+}
+
+function toPatient(raw: Record<string, unknown>): Patient {
+  const createdAt = String(raw.createdAt ?? nowIso());
+  return {
+    id: String(raw.id ?? newId()),
+    clinicId: String(raw.clinicId ?? DEMO_CLINIC_ID),
     name: String(raw.name ?? ""),
     age: Number(raw.age ?? 0),
     phone: String(raw.phone ?? ""),
@@ -81,15 +189,22 @@ function toPatient(raw: Record<string, unknown>): Patient {
     status: raw.status === "completed" || raw.status === "follow-up" ? raw.status : "active",
     nextVisit: String(raw.nextVisit ?? ""),
     notes: String(raw.notes ?? ""),
-    createdAt: String(raw.createdAt ?? new Date().toISOString()),
+    ptReport: (raw.ptReport as Patient["ptReport"]) ?? undefined,
+    syncState: (raw.syncState as Patient["syncState"]) ?? "PENDING",
+    syncError: raw.syncError ? String(raw.syncError) : undefined,
+    deletedAt: raw.deletedAt ? String(raw.deletedAt) : undefined,
+    createdAt,
+    updatedAt: String(raw.updatedAt ?? createdAt),
   };
 }
 
 function toAppointment(raw: Record<string, unknown>): Appointment {
   const status =
     raw.status === "completed" || raw.status === "cancelled" ? raw.status : "scheduled";
+  const createdAt = String(raw.createdAt ?? nowIso());
   return {
     id: String(raw.id ?? newId()),
+    clinicId: String(raw.clinicId ?? DEMO_CLINIC_ID),
     patientId: String(raw.patientId ?? ""),
     patientName: String(raw.patientName ?? ""),
     date: String(raw.date ?? ""),
@@ -97,15 +212,46 @@ function toAppointment(raw: Record<string, unknown>): Appointment {
     treatment: String(raw.treatment ?? "General Checkup"),
     fee: Number.isFinite(Number(raw.fee)) ? Number(raw.fee) : 0,
     status,
-    createdAt: String(raw.createdAt ?? new Date().toISOString()),
+    createdAt,
+    updatedAt: String(raw.updatedAt ?? createdAt),
+  };
+}
+
+function toPayment(raw: Record<string, unknown>): Payment {
+  return {
+    id: String(raw.id ?? newId()),
+    clinicId: String(raw.clinicId ?? ""),
+    amount: Number(raw.amount ?? 0),
+    method: (raw.method as Payment["method"]) ?? "upi",
+    reference: raw.reference ? String(raw.reference) : undefined,
+    paidAt: String(raw.paidAt ?? nowIso()),
+    recordedBy: String(raw.recordedBy ?? ""),
+    notes: raw.notes ? String(raw.notes) : undefined,
+    createdAt: String(raw.createdAt ?? nowIso()),
+  };
+}
+
+function toAuditLog(raw: Record<string, unknown>): AuditLog {
+  return {
+    id: String(raw.id ?? newId()),
+    actorEmail: String(raw.actorEmail ?? ""),
+    actorRole: (raw.actorRole as AuditLog["actorRole"]) ?? "admin",
+    clinicId: raw.clinicId ? String(raw.clinicId) : undefined,
+    action: String(raw.action ?? "") as AuditLog["action"],
+    entityType: raw.entityType ? String(raw.entityType) : undefined,
+    entityId: raw.entityId ? String(raw.entityId) : undefined,
+    createdAt: String(raw.createdAt ?? nowIso()),
   };
 }
 
 export class JsonFileDb implements Db {
   readonly mode = "json" as const;
-  private doctors: Doctor[] = [];
+  private clinics: Clinic[] = [];
+  private users: User[] = [];
   private patients: Patient[] = [];
   private appointments: Appointment[] = [];
+  private payments: Payment[] = [];
+  private auditLogs: AuditLog[] = [];
   private dirty = false;
   private flushTimer: NodeJS.Timeout | null = null;
 
@@ -118,29 +264,49 @@ export class JsonFileDb implements Db {
       fs.mkdirSync(DATA_DIR, { recursive: true });
       if (fs.existsSync(DB_FILE)) {
         const raw = JSON.parse(fs.readFileSync(DB_FILE, "utf8")) as {
-          doctors?: Doctor[];
+          clinics?: Record<string, unknown>[];
+          users?: Record<string, unknown>[];
+          doctors?: Record<string, unknown>[]; // legacy key (pre-users rename)
           patients?: Record<string, unknown>[];
           appointments?: Record<string, unknown>[];
+          payments?: Record<string, unknown>[];
+          auditLogs?: Record<string, unknown>[];
         };
-        this.doctors = Array.isArray(raw.doctors) ? raw.doctors : [];
+        this.clinics = Array.isArray(raw.clinics) ? raw.clinics.map(toClinic) : [];
+        // Legacy stores kept logins under "doctors" — read them as users.
+        const userRows = Array.isArray(raw.users) ? raw.users : raw.doctors;
+        this.users = Array.isArray(userRows) ? userRows.map(toUser) : [];
         this.patients = Array.isArray(raw.patients) ? raw.patients.map(toPatient) : [];
         this.appointments = Array.isArray(raw.appointments) ? raw.appointments.map(toAppointment) : [];
-        console.log(`[db:json] loaded store: ${DB_FILE} (${this.doctors.length} doctor(s), ${this.patients.length} patient(s), ${this.appointments.length} appointment(s))`);
+        this.payments = Array.isArray(raw.payments) ? raw.payments.map(toPayment) : [];
+        this.auditLogs = Array.isArray(raw.auditLogs) ? raw.auditLogs.map(toAuditLog) : [];
+        console.log(`[db:json] loaded store: ${DB_FILE} (${this.clinics.length} clinic(s), ${this.users.length} user(s), ${this.patients.length} patient(s), ${this.appointments.length} appointment(s), ${this.payments.length} payment(s), ${this.auditLogs.length} audit log(s))`);
         return;
       }
       console.log(`[db:json] no store file yet at ${DB_FILE}; starting empty`);
     } catch (err) {
       console.warn("[db:json] could not read db.json, starting empty:", (err as Error).message);
     }
-    this.doctors = [];
+    this.clinics = [];
+    this.users = [];
     this.patients = [];
+    this.appointments = [];
+    this.payments = [];
+    this.auditLogs = [];
   }
 
   private writeNow(): void {
     try {
       fs.mkdirSync(DATA_DIR, { recursive: true });
       maybeBackup();
-      const shape: FileDbShape = { doctors: this.doctors, patients: this.patients, appointments: this.appointments };
+      const shape: FileDbShape = {
+        clinics: this.clinics,
+        users: this.users,
+        patients: this.patients,
+        appointments: this.appointments,
+        payments: this.payments,
+        auditLogs: this.auditLogs,
+      };
       fs.writeFileSync(DB_FILE, JSON.stringify(shape, null, 2), "utf8");
     } catch (err) {
       console.error("[db:json] failed to write db.json:", (err as Error).message);
@@ -159,98 +325,276 @@ export class JsonFileDb implements Db {
     this.flushTimer.unref?.();
   }
 
-  async getDoctorByEmail(email: string): Promise<Doctor | null> {
-    const found = this.doctors.find((d) => d.email.toLowerCase() === email.toLowerCase());
+  /** Soft-deleted patients are invisible to every read. */
+  private livePatients(): Patient[] {
+    return this.patients.filter((p) => !p.deletedAt);
+  }
+
+  // ── Clinics ──────────────────────────────────────────────────────────
+
+  async getClinicById(id: string): Promise<Clinic | null> {
+    return this.clinics.find((c) => c.id === id) ?? null;
+  }
+
+  async getClinicByEmail(email: string): Promise<Clinic | null> {
+    const found = this.clinics.find((c) => c.email.toLowerCase() === email.toLowerCase());
     return found ?? null;
   }
 
-  async upsertDoctor(doctor: Doctor): Promise<Doctor> {
-    const idx = this.doctors.findIndex((d) => d.email.toLowerCase() === doctor.email.toLowerCase());
-    if (idx >= 0) this.doctors[idx] = doctor;
-    else this.doctors.push(doctor);
+  async getClinicBySlug(slug: string): Promise<Clinic | null> {
+    if (!slug) return null;
+    return this.clinics.find((c) => c.slug === slug.toLowerCase()) ?? null;
+  }
+
+  async listClinics(): Promise<Clinic[]> {
+    return [...this.clinics].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async createClinic(input: CreateClinicInput): Promise<Clinic> {
+    const now = nowIso();
+    const clinic: Clinic = {
+      id: input.id ?? newId(),
+      name: input.name,
+      slug: (input.slug ?? "").toLowerCase(),
+      doctorName: input.doctorName,
+      email: input.email.toLowerCase(),
+      phone: storePhone(input.phone),
+      city: input.city,
+      state: input.state || undefined,
+      address: input.address || undefined,
+      registrationNo: input.registrationNo || undefined,
+      plan: input.plan ?? "trial",
+      planStatus: input.planStatus ?? "pending",
+      trialEndsAt: input.trialEndsAt ?? "", // starts at approval, not signup
+      subscriptionEndsAt: input.subscriptionEndsAt || undefined,
+      settings: { ...defaultClinicSettings(), ...(input.settings ?? {}) },
+      isDemo: input.isDemo ?? false,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.clinics.push(clinic);
     this.scheduleFlush();
-    return doctor;
+    return clinic;
   }
 
-  async getPatients(): Promise<Patient[]> {
-    return [...this.patients].sort((a, b) => a.name.localeCompare(b.name));
+  async updateClinic(id: string, patch: UpdateClinicInput): Promise<Clinic | null> {
+    const idx = this.clinics.findIndex((c) => c.id === id);
+    if (idx < 0) return null;
+    const set = { ...patch };
+    if (typeof set.phone === "string") set.phone = storePhone(set.phone);
+    if (typeof set.slug === "string") set.slug = set.slug.toLowerCase();
+    const updated: Clinic = { ...this.clinics[idx], ...set, updatedAt: nowIso() };
+    this.clinics[idx] = updated;
+    this.scheduleFlush();
+    return updated;
   }
 
-  async getPatientById(id: string): Promise<Patient | null> {
-    return this.patients.find((p) => p.id === id) ?? null;
+  async deleteClinic(id: string): Promise<boolean> {
+    const idx = this.clinics.findIndex((c) => c.id === id);
+    if (idx < 0) return false;
+    this.clinics.splice(idx, 1);
+    this.scheduleFlush();
+    return true;
   }
 
-  async createPatient(input: CreatePatientInput): Promise<Patient> {
-    const now = new Date().toISOString();
+  // ── Users (clinic login) ─────────────────────────────────────────────
+
+  async getUserByEmail(email: string): Promise<User | null> {
+    const found = this.users.find((u) => u.email.toLowerCase() === email.toLowerCase());
+    return found ?? null;
+  }
+
+  async createUser(user: User): Promise<User> {
+    const existing = this.users.find((u) => u.email.toLowerCase() === user.email.toLowerCase());
+    if (existing) {
+      const err = new Error("A user with this email already exists") as Error & { code: string };
+      err.code = "DUPLICATE_EMAIL";
+      throw err;
+    }
+    this.users.push(user);
+    this.scheduleFlush();
+    return user;
+  }
+
+  async upsertUser(user: User): Promise<User> {
+    const now = nowIso();
+    const idx = this.users.findIndex((u) => u.email.toLowerCase() === user.email.toLowerCase());
+    const stored: User = {
+      ...user,
+      phone: storePhone(user.phone ?? ""),
+      role: user.role ?? "owner",
+      createdAt: idx >= 0 ? this.users[idx].createdAt : user.createdAt || now,
+      updatedAt: now,
+    };
+    if (idx >= 0) this.users[idx] = stored;
+    else this.users.push(stored);
+    this.scheduleFlush();
+    return stored;
+  }
+
+  async listUsers(clinicId: string): Promise<User[]> {
+    return this.users
+      .filter((u) => u.clinicId === clinicId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  // ── Patients (clinic-scoped, soft-deleted excluded) ──────────────────
+
+  async getPatients(clinicId: string): Promise<Patient[]> {
+    return this.livePatients()
+      .filter((p) => p.clinicId === clinicId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async countPatients(clinicId: string): Promise<number> {
+    return this.livePatients().filter((p) => p.clinicId === clinicId).length;
+  }
+
+  async getPatientById(clinicId: string, id: string): Promise<Patient | null> {
+    return this.livePatients().find((p) => p.clinicId === clinicId && p.id === id) ?? null;
+  }
+
+  async createPatient(clinicId: string, input: CreatePatientInput): Promise<Patient> {
+    const now = nowIso();
     const patient: Patient = {
       id: newId(),
+      clinicId,
       name: input.name,
       age: input.age,
-      phone: input.phone,
+      phone: storePhone(input.phone),
       email: input.email || undefined,
       treatment: input.treatment,
       status: input.status,
-      nextVisit: input.nextVisit,
+      nextVisit: toVisitDate(input.nextVisit),
       notes: input.notes,
+      syncState: "PENDING",
       createdAt: now,
+      updatedAt: now,
     };
     this.patients.push(patient);
     this.scheduleFlush();
     return patient;
   }
 
-  async updatePatient(id: string, patch: UpdatePatientInput): Promise<Patient | null> {
-    const idx = this.patients.findIndex((p) => p.id === id);
+  async updatePatient(
+    clinicId: string,
+    id: string,
+    patch: UpdatePatientInput,
+  ): Promise<Patient | null> {
+    const idx = this.patients.findIndex(
+      (p) => p.clinicId === clinicId && p.id === id && !p.deletedAt,
+    );
     if (idx < 0) return null;
     const current = this.patients[idx];
     const updated: Patient = {
       ...current,
       name: patch.name ?? current.name,
       age: patch.age ?? current.age,
-      phone: patch.phone ?? current.phone,
+      phone: patch.phone !== undefined ? storePhone(patch.phone) : current.phone,
       email: patch.email !== undefined ? patch.email || undefined : current.email,
       treatment: patch.treatment ?? current.treatment,
       status: patch.status ?? current.status,
-      nextVisit: patch.nextVisit ?? current.nextVisit,
+      nextVisit: patch.nextVisit !== undefined ? toVisitDate(patch.nextVisit) : current.nextVisit,
       notes: patch.notes ?? current.notes,
+      updatedAt: nowIso(),
     };
     this.patients[idx] = updated;
     this.scheduleFlush();
     return updated;
   }
 
-  async deletePatient(id: string): Promise<boolean> {
-    const idx = this.patients.findIndex((p) => p.id === id);
+  async deletePatient(clinicId: string, id: string): Promise<boolean> {
+    // Soft delete — the row stays, deletedAt marks it gone.
+    const idx = this.patients.findIndex(
+      (p) => p.clinicId === clinicId && p.id === id && !p.deletedAt,
+    );
     if (idx < 0) return false;
-    this.patients.splice(idx, 1);
+    this.patients[idx] = { ...this.patients[idx], deletedAt: nowIso(), updatedAt: nowIso() };
     this.scheduleFlush();
     return true;
   }
 
-  async getAppointments(): Promise<Appointment[]> {
-    return [...this.appointments].sort((a, b) =>
-      `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`)
-    );
+  // ── Appointments (clinic-scoped) ─────────────────────────────────────
+
+  async getAppointments(clinicId: string): Promise<Appointment[]> {
+    return this.appointments
+      .filter((a) => a.clinicId === clinicId)
+      .sort((a, b) => `${a.date}T${a.time}`.localeCompare(`${b.date}T${b.time}`));
   }
 
-  async addAppointment(a: Omit<Appointment, "id" | "createdAt">): Promise<Appointment> {
-    const appointment: Appointment = { ...a, id: newId(), createdAt: new Date().toISOString() };
+  async addAppointment(
+    clinicId: string,
+    a: Omit<Appointment, "id" | "clinicId" | "createdAt" | "updatedAt">,
+  ): Promise<Appointment> {
+    const now = nowIso();
+    const appointment: Appointment = { ...a, clinicId, id: newId(), createdAt: now, updatedAt: now };
     this.appointments.push(appointment);
     this.scheduleFlush();
     return appointment;
   }
 
-  async updateAppointment(id: string, patch: Partial<Appointment>): Promise<Appointment | null> {
-    const idx = this.appointments.findIndex((a) => a.id === id);
+  async updateAppointment(
+    clinicId: string,
+    id: string,
+    patch: Partial<Appointment>,
+  ): Promise<Appointment | null> {
+    const idx = this.appointments.findIndex((a) => a.clinicId === clinicId && a.id === id);
     if (idx < 0) return null;
-    const updated: Appointment = { ...this.appointments[idx], ...patch, id };
+    const updated: Appointment = { ...this.appointments[idx], ...patch, id, clinicId, updatedAt: nowIso() };
     this.appointments[idx] = updated;
     this.scheduleFlush();
     return updated;
   }
 
-  async getCounts(): Promise<{ doctors: number; patients: number }> {
-    return { doctors: this.doctors.length, patients: this.patients.length };
+  // ── Payments ─────────────────────────────────────────────────────────
+
+  async listPayments(clinicId: string): Promise<Payment[]> {
+    return this.payments
+      .filter((p) => p.clinicId === clinicId)
+      .sort((a, b) => b.paidAt.localeCompare(a.paidAt));
+  }
+
+  async addPayment(
+    clinicId: string,
+    input: CreatePaymentInput,
+    recordedBy: string,
+  ): Promise<Payment> {
+    const payment: Payment = {
+      id: newId(),
+      clinicId,
+      amount: Math.round(input.amount),
+      method: input.method,
+      reference: input.reference || undefined,
+      paidAt: input.paidAt,
+      recordedBy,
+      notes: input.notes || undefined,
+      createdAt: nowIso(),
+    };
+    this.payments.push(payment);
+    this.scheduleFlush();
+    return payment;
+  }
+
+  // ── Audit logs ───────────────────────────────────────────────────────
+
+  async addAuditLog(input: CreateAuditLogInput): Promise<AuditLog> {
+    const entry: AuditLog = {
+      id: newId(),
+      actorEmail: input.actorEmail,
+      actorRole: input.actorRole,
+      clinicId: input.clinicId || undefined,
+      action: input.action,
+      entityType: input.entityType || undefined,
+      entityId: input.entityId || undefined,
+      createdAt: nowIso(),
+    };
+    this.auditLogs.push(entry);
+    this.scheduleFlush();
+    return entry;
+  }
+
+  async getCounts(): Promise<{ users: number; patients: number }> {
+    return { users: this.users.length, patients: this.livePatients().length };
   }
 
   async close(): Promise<void> {
