@@ -39,13 +39,26 @@ export const EXERCISE_THERAPY_TREATMENTS = [
   "Balance and Neuromuscular Training",
 ] as const;
 
+/**
+ * Stored text can contain literal "\n" characters (typed as backslash-n
+ * instead of a real line break) — that showed up as a literal "\n" in the
+ * WhatsApp message. Convert literal \n / \r\n sequences and real CRLF
+ * into real newlines so every renderer shows actual line breaks.
+ */
+export function normalizeLineBreaks(value: string): string {
+  return (value ?? "")
+    .replace(/\\r\\n/g, "\n")
+    .replace(/\\n/g, "\n")
+    .replace(/\r\n?/g, "\n");
+}
+
 /** Trim + drop blank rows so saved/printed reports never carry empty entries. */
 export function cleanTreatments(entries?: TreatmentEntry[] | null): TreatmentEntry[] {
   if (!Array.isArray(entries)) return [];
   return entries
     .map((e) => ({
       treatment: (e?.treatment ?? "").trim(),
-      instructions: (e?.instructions ?? "").trim(),
+      instructions: normalizeLineBreaks(e?.instructions ?? "").trim(),
     }))
     .filter((e) => e.treatment.length > 0);
 }
@@ -80,8 +93,8 @@ export function cleanReportValues(values: PatientReportValues): PatientReportVal
   return {
     height: values.height.trim(),
     weight: values.weight.trim(),
-    observation: values.observation.trim(),
-    advice: values.advice.trim(),
+    observation: normalizeLineBreaks(values.observation).trim(),
+    advice: normalizeLineBreaks(values.advice).trim(),
     electrotherapy: cleanTreatments(values.electrotherapy),
     exerciseTherapy: cleanTreatments(values.exerciseTherapy),
   };
@@ -157,49 +170,27 @@ export function clinicAddressLine(clinic: Clinic): string {
   return [clinic.address, clinic.city].filter(Boolean).join(", ");
 }
 
-/** Plain-text summary of the report for the wa.me message. */
-export function buildWhatsappSummary(patient: Patient, clinic: Clinic): string {
-  const r = patient.ptReport ?? {};
-  const lines: string[] = [`*${clinic.name}*`, `PT Report — ${patient.name}`];
-  const meta: string[] = [];
-  if (patient.age) meta.push(`Age: ${patient.age}`);
-  if (r.height?.trim()) meta.push(`Height: ${r.height.trim()}`);
-  if (r.weight?.trim()) meta.push(`Weight: ${r.weight.trim()}`);
-  const joined = formatReportDate(patient.createdAt);
-  if (joined) meta.push(`Date joined: ${joined}`);
-  if (meta.length) lines.push(meta.join(" · "));
-
-  if (patient.problem?.trim()) lines.push("", `*Problem:* ${patient.problem.trim()}`);
-  if (r.observation?.trim()) {
-    lines.push("", "*On Observation:*", r.observation.trim());
-  }
-
-  const electro = cleanTreatments(r.electrotherapy);
-  if (electro.length) {
-    lines.push("", "*Electrotherapy:*");
-    for (const e of electro) {
-      lines.push(`• ${e.treatment}${e.instructions ? ` — ${e.instructions}` : ""}`);
-    }
-  }
-  const exercise = cleanTreatments(r.exerciseTherapy);
-  if (exercise.length) {
-    lines.push("", "*Exercise Therapy:*");
-    for (const e of exercise) {
-      lines.push(`• ${e.treatment}${e.instructions ? ` — ${e.instructions}` : ""}`);
-    }
-  }
-  if (r.advice?.trim()) lines.push("", "*Advice:*", r.advice.trim());
-  lines.push("", `— ${clinic.doctorName}`);
-  const reviewUrl = clinic.settings?.googleReviewUrl;
-  if (reviewUrl) {
-    lines.push("", `⭐ ${REVIEW_REQUEST_TEXT}:`, reviewUrl);
-  }
-  return lines.join("\n");
+/**
+ * Short WhatsApp caption — patient name first, no report dump, no long
+ * URL. The full report travels as the PDF (attached via the share sheet
+ * on touch devices, downloaded to attach on desktop); the Google review
+ * link lives inside the PDF footer, never in the chat text.
+ */
+export function buildWhatsappCaption(patient: Patient, clinic: Clinic): string {
+  return [
+    `*${clinic.name}*`,
+    `PT Report — ${patient.name}`,
+    "Your one-page PT report PDF — please open it.",
+    `— ${clinic.doctorName}`,
+    "",
+    "⭐⭐⭐⭐⭐",
+    "Happy with your treatment? Please give us a 5-star review on Google — the link is inside your PDF.",
+  ].join("\n");
 }
 
 export function buildWhatsappUrl(patient: Patient, clinic: Clinic): string {
   const phone = whatsappPhone(patient.phone);
-  const text = encodeURIComponent(buildWhatsappSummary(patient, clinic));
+  const text = encodeURIComponent(buildWhatsappCaption(patient, clinic));
   return phone ? `https://wa.me/${phone}?text=${text}` : `https://wa.me/?text=${text}`;
 }
 
@@ -268,6 +259,25 @@ function layoutReport(
       text(l, MARGIN, y);
       y += lineHeight * s;
     }
+  };
+
+  /** Gold 5-point star (drawn polygons — jsPDF Helvetica has no ★ glyph). */
+  const drawStar = (cx: number, cy: number, r: number) => {
+    if (!draw) return;
+    const inner = r * 0.382;
+    const points: Array<[number, number]> = [];
+    for (let i = 0; i < 10; i++) {
+      const angle = -Math.PI / 2 + (i * Math.PI) / 5;
+      const rad = i % 2 === 0 ? r : inner;
+      points.push([cx + rad * Math.cos(angle), cy + rad * Math.sin(angle)]);
+    }
+    const segments = points.map((p, i) => {
+      const next = points[(i + 1) % points.length];
+      return [next[0] - p[0], next[1] - p[1]] as [number, number];
+    });
+    doc.setFillColor(212, 175, 55); // gold
+    doc.setDrawColor(212, 175, 55);
+    doc.lines(segments, points[0][0], points[0][1], [1, 1], "FD", true);
   };
 
   const sectionHeading = (title: string) => {
@@ -385,11 +395,11 @@ function layoutReport(
   /* ---------------- Clinical sections ---------------- */
   if (patient.problem?.trim()) {
     sectionHeading("PROBLEM");
-    paragraph(patient.problem.trim());
+    paragraph(normalizeLineBreaks(patient.problem.trim()));
   }
   if (report.observation?.trim()) {
     sectionHeading("ON OBSERVATION");
-    paragraph(report.observation.trim());
+    paragraph(normalizeLineBreaks(report.observation.trim()));
   }
 
   const electro = cleanTreatments(report.electrotherapy);
@@ -402,7 +412,7 @@ function layoutReport(
 
   if (report.advice?.trim()) {
     sectionHeading("ADVICE");
-    paragraph(report.advice.trim());
+    paragraph(normalizeLineBreaks(report.advice.trim()));
   }
 
   /* ---------------- Signature ---------------- */
@@ -418,22 +428,56 @@ function layoutReport(
     text(clinic.registrationNo, PAGE_W - MARGIN, y, { align: "right" });
   }
 
-  /* ---------------- Footer: Google review link (only when set) ---------------- */
+  /* ---------------- Footer: Google review block (only when set) ----------------
+   * Centred block: Google "G" mark (white circle, blue G — drawn, no
+   * trademark image), review request text, then 5 gold stars below it.
+   * Only "Click here" is the link (blue + underlined) — the long URL
+   * itself is never printed. jsPDF Helvetica has no ★ glyph, so the
+   * stars are drawn polygons, never a ★ character. */
   const reviewUrl = clinic.settings?.googleReviewUrl;
   if (reviewUrl) {
     y += 9 * s;
-    line(MARGIN, MARGIN + CONTENT_W, y - 5 * s, 200, 0.2);
-    setFont(10.5);
-    const reviewW = doc.getTextWidth(REVIEW_REQUEST_TEXT);
-    const reviewX = (PAGE_W - reviewW) / 2;
+    const footerTop = y - 5 * s;
+    line(MARGIN, MARGIN + CONTENT_W, footerTop, 200, 0.2);
+    const cx = PAGE_W / 2;
+    const circleR = 3.6 * s;
+    const circleCy = y + 4.2 * s;
     if (draw) {
-      doc.setTextColor(21, 101, 192);
-      doc.textWithLink(REVIEW_REQUEST_TEXT, reviewX, y, { url: reviewUrl });
-      doc.setDrawColor(21, 101, 192);
-      doc.setLineWidth(0.2);
-      doc.line(reviewX, y + 0.8 * s, reviewX + reviewW, y + 0.8 * s);
+      doc.setFillColor(255, 255, 255);
+      doc.setDrawColor(180, 180, 180);
+      doc.setLineWidth(0.25);
+      doc.circle(cx, circleCy, circleR, "FD");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(11 * s);
+      doc.setTextColor(66, 133, 244);
+      doc.text("G", cx, circleCy, { align: "center", baseline: "middle" });
       doc.setTextColor(0, 0, 0);
     }
+    const reviewY = circleCy + circleR + 4.6 * s;
+    setFont(10.5);
+    const clickText = "Click here";
+    const reviewLine = `${REVIEW_REQUEST_TEXT} — ${clickText}`;
+    const reviewW = doc.getTextWidth(reviewLine);
+    const reviewX = (PAGE_W - reviewW) / 2;
+    const clickW = doc.getTextWidth(clickText);
+    const clickX = reviewX + reviewW - clickW;
+    text(REVIEW_REQUEST_TEXT + " — ", reviewX, reviewY);
+    if (draw) {
+      doc.setTextColor(21, 101, 192);
+      doc.text(clickText, clickX, reviewY);
+      doc.setDrawColor(21, 101, 192);
+      doc.setLineWidth(0.2);
+      doc.line(clickX, reviewY + 0.8 * s, clickX + clickW, reviewY + 0.8 * s);
+      doc.setTextColor(0, 0, 0);
+      // Link annotation covers only the "Click here" text.
+      doc.link(clickX, reviewY - 3.6 * s, clickW, 5.2 * s, { url: reviewUrl });
+    }
+    const starR = 2.3 * s;
+    const starCy = reviewY + 5.2 * s;
+    const starGap = 6.4 * s;
+    const starStartX = cx - 2 * starGap;
+    for (let i = 0; i < 5; i++) drawStar(starStartX + i * starGap, starCy, starR);
+    y = starCy + starR + 1.5 * s;
   }
 
   return y;

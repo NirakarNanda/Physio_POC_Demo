@@ -24,6 +24,7 @@ import {
   formatReportDate,
   generateReportPdf,
   isReportEmpty,
+  normalizeLineBreaks,
   reportFileName,
   reportValuesFromPatient,
   shareReportOnWhatsapp,
@@ -137,14 +138,16 @@ export function PtReportSheet({
 
       {patient.problem?.trim() && (
         <ReportSection title="Problem">
-          <p className="whitespace-pre-line text-[13px] leading-snug">{patient.problem.trim()}</p>
+          <p className="whitespace-pre-line text-[13px] leading-snug">
+            {normalizeLineBreaks(patient.problem.trim())}
+          </p>
         </ReportSection>
       )}
 
       {report.observation?.trim() && (
         <ReportSection title="On Observation">
           <p className="whitespace-pre-line text-[13px] leading-snug">
-            {report.observation.trim()}
+            {normalizeLineBreaks(report.observation.trim())}
           </p>
         </ReportSection>
       )}
@@ -158,7 +161,9 @@ export function PtReportSheet({
 
       {report.advice?.trim() && (
         <ReportSection title="Advice">
-          <p className="whitespace-pre-line text-[13px] leading-snug">{report.advice.trim()}</p>
+          <p className="whitespace-pre-line text-[13px] leading-snug">
+            {normalizeLineBreaks(report.advice.trim())}
+          </p>
         </ReportSection>
       )}
 
@@ -171,16 +176,26 @@ export function PtReportSheet({
       </div>
 
       {reviewUrl ? (
-        <footer className="mt-6 border-t border-neutral-300 pt-3 text-center text-[13px]">
-          ⭐{" "}
-          <a
-            href={reviewUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-semibold text-blue-700 underline"
-          >
-            {REVIEW_REQUEST_TEXT}
-          </a>
+        <footer className="mt-6 border-t border-neutral-300 pt-3 text-center">
+          <div className="inline-flex flex-col items-center gap-1.5">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full border border-neutral-300 bg-white text-[15px] font-bold text-[#4285F4]">
+              G
+            </span>
+            <p className="text-[13px]">
+              {REVIEW_REQUEST_TEXT} —{" "}
+              <a
+                href={reviewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-blue-700 underline"
+              >
+                Click here
+              </a>
+            </p>
+            <span className="text-[15px] leading-none tracking-[2px] text-[#D4AF37]" aria-label="5 stars">
+              ★★★★★
+            </span>
+          </div>
         </footer>
       ) : null}
     </div>
