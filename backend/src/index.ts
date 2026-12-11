@@ -16,6 +16,8 @@ import { appointmentsRouter } from "./routes/appointments";
 import { authRouter } from "./routes/auth";
 import { clinicsRouter } from "./routes/clinics";
 import { patientsRouter } from "./routes/patients";
+import { publicRouter } from "./routes/public";
+import { syncRouter } from "./routes/sync";
 import { DEMO_CLINIC_ID } from "./types";
 
 dotenv.config();
@@ -80,6 +82,8 @@ app.use("/api/admin", adminAuthRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/patients", requireAuth, requireClinic, requireActiveSubscription, patientsRouter);
 app.use("/api/appointments", requireAuth, requireClinic, requireActiveSubscription, appointmentsRouter);
+app.use("/api/sync", requireAuth, requireClinic, syncRouter);
+app.use("/api/public", publicRouter);
 
 // 404 for unknown API routes
 app.use("/api", (_req, res) => {

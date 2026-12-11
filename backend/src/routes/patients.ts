@@ -2,6 +2,7 @@ import { Router } from "express";
 import { getDb } from "../db";
 import { sessionClinicId } from "../middleware/auth";
 import { patientLimit } from "../lib/plans";
+import { cleanPtReport } from "../lib/report";
 import { isPatientStatus, type CreatePatientInput, type UpdatePatientInput } from "../types";
 
 export const patientsRouter = Router();
@@ -34,6 +35,12 @@ function validate(input: Record<string, unknown>, partial: boolean): string | nu
     check("nextVisit", (v) => typeof v === "string" && !Number.isNaN(Date.parse(v)), "nextVisit must be an ISO date string") ??
     (input.email !== undefined && input.email !== "" && typeof input.email !== "string"
       ? "email must be a string"
+      : null) ??
+    (input.problem !== undefined && typeof input.problem !== "string"
+      ? "problem must be a string"
+      : null) ??
+    (input.ptReport !== undefined && (typeof input.ptReport !== "object" || input.ptReport === null || Array.isArray(input.ptReport))
+      ? "ptReport must be an object"
       : null)
   );
 }
@@ -95,10 +102,37 @@ patientsRouter.post("/", async (req, res) => {
     treatment: String(body.treatment).trim(),
     status: body.status as CreatePatientInput["status"],
     nextVisit: new Date(String(body.nextVisit)).toISOString(),
+    problem: body.problem ? String(body.problem).trim() || undefined : undefined,
     notes: body.notes ? String(body.notes) : "",
+    ptReport: cleanPtReport(body.ptReport),
   };
   const patient = await db.createPatient(clinicId, input);
   res.status(201).json({ patient });
+});
+
+// GET /api/patients/:id/report -> 200 {patient, clinic} (this clinic only)
+// The PT report header (clinic name, doctor, phone, address, reg no.,
+// Google review link) comes from the Clinic record — never hard-coded.
+patientsRouter.get("/:id/report", async (req, res) => {
+  const clinicId = sessionClinicId(req);
+  if (!clinicId) {
+    res.status(403).json({ ok: false, message: "No clinic on this session" });
+    return;
+  }
+  const db = getDb();
+  const [patient, clinic] = await Promise.all([
+    db.getPatientById(clinicId, req.params.id),
+    db.getClinicById(clinicId),
+  ]);
+  if (!patient) {
+    res.status(404).json({ ok: false, message: "Patient not found" });
+    return;
+  }
+  if (!clinic) {
+    res.status(404).json({ ok: false, message: "Clinic not found" });
+    return;
+  }
+  res.json({ patient, clinic });
 });
 
 // PUT /api/patients/:id -> 200 {patient} (this clinic only)
@@ -122,7 +156,9 @@ patientsRouter.put("/:id", async (req, res) => {
   if (body.treatment !== undefined) patch.treatment = String(body.treatment).trim();
   if (body.status !== undefined) patch.status = body.status as UpdatePatientInput["status"];
   if (body.nextVisit !== undefined) patch.nextVisit = new Date(String(body.nextVisit)).toISOString();
+  if (body.problem !== undefined) patch.problem = String(body.problem).trim();
   if (body.notes !== undefined) patch.notes = String(body.notes);
+  if (body.ptReport !== undefined) patch.ptReport = cleanPtReport(body.ptReport);
 
   const patient = await getDb().updatePatient(clinicId, req.params.id, patch);
   if (!patient) {

@@ -150,14 +150,15 @@ in the same clinic, scoped to that `clinicId`.
 | `treatment` | string | From the clinic's own treatment list |
 | `status` | `"active" \| "completed" \| "follow-up"` | |
 | `nextVisit` | string (yyyy-mm-dd) | Drives "upcoming visits" |
+| `problem` | string? | Chief complaint — the PROBLEM section of the PT report |
 | `notes` | string | |
-| `ptReport` | object | PT-report fields, reserved now (filled by the later PT-report step) |
+| `ptReport` | object | PT-report fields (HealingHere model, wired 2026-12-11) |
 | `syncState` | `"PENDING" \| "SYNCED" \| "FAILED"` | Google Sheets sync state |
 | `syncError` | string? | Last sync failure, surfaced in UI retry queue |
 | `deletedAt` | string (ISO)? | Soft delete — set instead of removing; excluded from all reads by default |
 | `createdAt` / `updatedAt` | string (ISO) | |
 
-**`ptReport` (embedded, reserved now):** `height?`, `weight?`, `observation?`, `advice?`, `electrotherapy[]` (IFT, TENS, Ultrasound, IR, Traction, Laser, …), `exerciseTherapy[]` (MET, PNF, strengthening, …), `painScore?`, `duration?`, `reps?`
+**`ptReport` (embedded, HealingHere model — wired 2026-12-11):** `height?` / `weight?` free-text strings printed exactly as entered ("5.2 ft" / "65 kg"); `observation?`, `advice?` free text; `electrotherapy[]` / `exerciseTherapy[]` of `{ treatment, instructions }` (e.g. `{ treatment: "TENS", instructions: "8 min" }`). Pain score is written into `observation` via a chip ("Pain 5/10"); duration / reps are per-treatment instructions via chips — there are deliberately no separate `painScore` / `duration` / `reps` fields (the earlier reserved shape is superseded). An all-empty report is stored as absent (cleared on save). The "Patients" sheet stores the same columns, with the two treatment lists serialised as `TENS (8 MIN); IFT` text.
 
 **Indexes:** `{ clinicId: 1, createdAt: -1 }` (list) · `{ clinicId: 1, phone: 1 }` (lookup/dedupe) · `{ clinicId: 1, status: 1 }` (filters)
 
@@ -173,8 +174,16 @@ in the same clinic, scoped to that `clinicId`.
   "treatment": "Back & Spine Care",
   "status": "active",
   "nextVisit": "2026-12-15",
+  "problem": "Lower back pain since 2 weeks",
   "notes": "Lower back pain, 2 sessions done",
-  "ptReport": { "painScore": 6, "electrotherapy": ["IFT", "Ultrasound"], "exerciseTherapy": ["MET"] },
+  "ptReport": {
+    "height": "5.8 ft",
+    "weight": "72 kg",
+    "observation": "Pain 6/10 · Tenderness present",
+    "advice": "Icing after therapy",
+    "electrotherapy": [{ "treatment": "IFT", "instructions": "10 min" }, { "treatment": "Ultrasound", "instructions": "" }],
+    "exerciseTherapy": [{ "treatment": "MET", "instructions": "3 sets × 10 reps" }]
+  },
   "syncState": "SYNCED",
   "createdAt": "2026-12-11T08:00:00Z",
   "updatedAt": "2026-12-11T08:00:00Z"

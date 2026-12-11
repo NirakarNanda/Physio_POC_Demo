@@ -6,7 +6,8 @@
 // APPS_SCRIPT_URL or a failed request is logged and reported, never thrown
 // — signup must never fail because Sheets did.
 
-import type { Clinic } from "../types";
+import type { Clinic, Patient } from "../types";
+import { serializeTreatments } from "./report";
 
 const TIMEOUT_MS = 8000;
 
@@ -104,8 +105,7 @@ export async function updateClinicRow(clinic: Clinic): Promise<{ ok: boolean }> 
   return { ok: false };
 }
 
-/** Pull all registry rows from the sheet (for the admin registry-sync). */
-export async function fetchRegistryRows(): Promise<RegistryRow[]> {
+/** Pull all registry rows from the sheet (for the admin registry-sync). */export async function fetchRegistryRows(): Promise<RegistryRow[]> {
   const url = appsScriptUrl();
   if (!url) {
     console.log("[sheets] APPS_SCRIPT_URL not set — registry sync skipped");
@@ -127,4 +127,69 @@ export async function fetchRegistryRows(): Promise<RegistryRow[]> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Patient sync — one "Patients" sheet, upsert keyed on patientId.     */
+/* Same best-effort contract as the registry: never throws, a missing   */
+/* APPS_SCRIPT_URL is reported as skipped, failures return {ok:false}.  */
+/* ------------------------------------------------------------------ */
+
+export interface SheetSyncResult {
+  ok: boolean;
+  /** True when there is no Apps Script configured — treated as satisfied. */
+  skipped?: boolean;
+  error?: string;
+}
+
+function sheetResult(res: unknown, what: string): SheetSyncResult {
+  const r = res as { ok?: boolean; error?: string } | null;
+  if (r?.ok) return { ok: true };
+  const error = r?.error ? `${what}: ${r.error}` : `${what} failed`;
+  console.error(`[sheets] ${error}`);
+  return { ok: false, error };
+}
+
+/** Push one patient (with PT report fields) to the Patients sheet. */
+export async function pushPatientToSheet(
+  clinic: Clinic,
+  patient: Patient,
+): Promise<SheetSyncResult> {
+  if (!isSheetsConfigured()) return { ok: true, skipped: true };
+  const report = patient.ptReport ?? {};
+  const res = await postJson({
+    action: "upsertPatient",
+    patient: {
+      patientId: patient.id,
+      clinicId: clinic.id,
+      clinicName: clinic.name,
+      patientName: patient.name,
+      age: patient.age,
+      phone: patient.phone,
+      email: patient.email ?? "",
+      treatment: patient.treatment,
+      status: patient.status,
+      nextVisit: patient.nextVisit,
+      problem: patient.problem ?? "",
+      notes: patient.notes ?? "",
+      height: report.height ?? "",
+      weight: report.weight ?? "",
+      observation: report.observation ?? "",
+      advice: report.advice ?? "",
+      electrotherapy: serializeTreatments(report.electrotherapy),
+      exerciseTherapy: serializeTreatments(report.exerciseTherapy),
+      createdAt: patient.createdAt,
+      updatedAt: patient.updatedAt,
+      syncedAt: new Date().toISOString(),
+    },
+  });
+  return sheetResult(res, `patient sync ${patient.id}`);
+}
+
+/** Delete a patient's sheet row. "Row not found" counts as success
+ *  (the script is idempotent), so retries are always safe. */
+export async function deletePatientFromSheet(patientId: string): Promise<SheetSyncResult> {
+  if (!isSheetsConfigured()) return { ok: true, skipped: true };
+  const res = await postJson({ action: "deletePatient", patientId });
+  return sheetResult(res, `patient delete ${patientId}`);
 }

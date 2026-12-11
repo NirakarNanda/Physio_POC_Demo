@@ -4,6 +4,7 @@ import { useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { fraunces } from "@/lib/fonts";
+import BookVisitSection from "@/components/BookVisitSection";
 import Logo from "@/components/Logo";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import { gsap, useGSAP } from "@/lib/gsap";
@@ -193,6 +194,12 @@ export default function LandingPage() {
                 Register your clinic
               </Link>
               <a
+                href="#book"
+                className="text-sm font-semibold text-[#23403d]/70 underline decoration-[#23403d]/25 underline-offset-8 transition-colors hover:text-[#23403d] hover:decoration-[#23403d]/60 dark:text-white/60 dark:decoration-white/25 dark:hover:text-white"
+              >
+                Book a visit
+              </a>
+              <a
                 href="#practices"
                 className="text-sm font-semibold text-[#23403d]/70 underline decoration-[#23403d]/25 underline-offset-8 transition-colors hover:text-[#23403d] hover:decoration-[#23403d]/60 dark:text-white/60 dark:decoration-white/25 dark:hover:text-white"
               >
@@ -280,6 +287,9 @@ export default function LandingPage() {
             ))}
           </div>
         </section>
+
+        {/* ── book a visit ── */}
+        <BookVisitSection />
 
         {/* ── doctor ── */}
         <section className="border-t border-[#23403d]/10 py-16 dark:border-white/10">

@@ -19,6 +19,7 @@ import type {
 import { DEMO_CLINIC_ID } from "../types";
 import { defaultClinicSettings } from "../lib/clinicDefaults";
 import { storePhone } from "../lib/phones";
+import { cleanPtReport, normalizePtReport } from "../lib/report";
 
 // MongoDB-backed implementation. Used when MONGODB_URI is set and reachable.
 // Every record query is scoped by clinicId — tenancy comes from the session.
@@ -91,17 +92,25 @@ const userSchema = new Schema<User>(
 userSchema.index({ clinicId: 1, email: 1 });
 userSchema.index({ clinicId: 1, role: 1 });
 
+const treatmentEntrySchema = new Schema(
+  {
+    treatment: { type: String, required: true },
+    instructions: { type: String, default: "" },
+  },
+  { _id: false },
+);
+
+/** PT Report — HealingHere_POC model: free-text height/weight, treatment
+ *  entries with per-treatment instructions. Pain score lives in
+ *  `observation` via a chip; duration/reps are instructions. */
 const ptReportSchema = new Schema(
   {
-    height: { type: Number },
-    weight: { type: Number },
+    height: { type: String },
+    weight: { type: String },
     observation: { type: String },
     advice: { type: String },
-    electrotherapy: { type: [String], default: undefined },
-    exerciseTherapy: { type: [String], default: undefined },
-    painScore: { type: Number },
-    duration: { type: String },
-    reps: { type: String },
+    electrotherapy: { type: [treatmentEntrySchema], default: undefined },
+    exerciseTherapy: { type: [treatmentEntrySchema], default: undefined },
   },
   { _id: false },
 );
@@ -117,6 +126,7 @@ const patientSchema = new Schema<Patient>(
     treatment: { type: String, required: true },
     status: { type: String, enum: ["active", "completed", "follow-up"], required: true },
     nextVisit: { type: String, required: true },
+    problem: { type: String, default: "" },
     notes: { type: String, default: "" },
     ptReport: { type: ptReportSchema },
     syncState: { type: String, enum: ["PENDING", "SYNCED", "FAILED"], required: true, default: "PENDING" },
@@ -290,8 +300,9 @@ function toPatient(doc: unknown): Patient {
     treatment: String(d.treatment),
     status: (d.status as Patient["status"]) ?? "active",
     nextVisit: String(d.nextVisit),
+    problem: d.problem ? String(d.problem) : undefined,
     notes: String(d.notes ?? ""),
-    ptReport: d.ptReport ? (d.ptReport as Patient["ptReport"]) : undefined,
+    ptReport: normalizePtReport(d.ptReport),
     syncState: (d.syncState as Patient["syncState"]) ?? "PENDING",
     syncError: d.syncError ? String(d.syncError) : undefined,
     deletedAt: d.deletedAt ? String(d.deletedAt) : undefined,
@@ -473,6 +484,38 @@ export class MongoDb implements Db {
     return doc ? toPatient(doc) : null;
   }
 
+  async listPatientsForSync(clinicId: string): Promise<Patient[]> {
+    // Live PENDING/FAILED rows, plus soft-deleted PENDING/FAILED rows
+    // (their deletion still has to reach the sheet).
+    const docs = await PatientModel.find({
+      clinicId,
+      syncState: { $in: ["PENDING", "FAILED"] },
+    })
+      .sort({ updatedAt: 1 })
+      .lean();
+    return docs.map(toPatient);
+  }
+
+  async setPatientSyncState(
+    clinicId: string,
+    id: string,
+    syncState: Patient["syncState"],
+    syncError?: string,
+  ): Promise<Patient | null> {
+    // No NOT_DELETED filter: a soft-deleted row's delete-propagation
+    // success is recorded here too.
+    const set: Record<string, unknown> = { syncState, updatedAt: nowIso() };
+    const unset: Record<string, unknown> = {};
+    if (syncError) set.syncError = syncError;
+    else unset.syncError = "";
+    const update: Record<string, unknown> = { $set: set };
+    if (Object.keys(unset).length > 0) update.$unset = unset;
+    const doc = await PatientModel.findOneAndUpdate({ clinicId, id }, update, {
+      new: true,
+    }).lean();
+    return doc ? toPatient(doc) : null;
+  }
+
   async createPatient(clinicId: string, input: CreatePatientInput): Promise<Patient> {
     const now = nowIso();
     const doc = new PatientModel({
@@ -485,7 +528,9 @@ export class MongoDb implements Db {
       treatment: input.treatment,
       status: input.status,
       nextVisit: toVisitDate(input.nextVisit),
+      problem: input.problem || undefined,
       notes: input.notes,
+      ptReport: cleanPtReport(input.ptReport),
       syncState: "PENDING",
       createdAt: now,
       updatedAt: now,
@@ -500,21 +545,39 @@ export class MongoDb implements Db {
     patch: UpdatePatientInput,
   ): Promise<Patient | null> {
     const set: Record<string, unknown> = { ...patch, updatedAt: nowIso() };
+    const unset: Record<string, unknown> = { syncError: "" };
     if (typeof set.phone === "string") set.phone = storePhone(set.phone);
     if (typeof set.nextVisit === "string") set.nextVisit = toVisitDate(set.nextVisit);
+    if ("ptReport" in patch) {
+      // An empty report clears the stored one (cleanPtReport → undefined).
+      const cleaned = cleanPtReport(patch.ptReport);
+      if (cleaned === undefined) {
+        delete set.ptReport;
+        unset.ptReport = "";
+      } else {
+        set.ptReport = cleaned;
+      }
+    }
+    if (set.problem === "") {
+      delete set.problem;
+      unset.problem = "";
+    }
+    // Any data edit re-queues the record for the sheet sync.
+    set.syncState = "PENDING";
     const doc = await PatientModel.findOneAndUpdate(
       { clinicId, id, ...NOT_DELETED },
-      { $set: set },
+      { $set: set, $unset: unset },
       { new: true },
     ).lean();
     return doc ? toPatient(doc) : null;
   }
 
   async deletePatient(clinicId: string, id: string): Promise<boolean> {
-    // Soft delete — the row stays, deletedAt marks it gone.
+    // Soft delete — the row stays, deletedAt marks it gone. It stays
+    // PENDING so the next sync deletes its sheet row too.
     const doc = await PatientModel.findOneAndUpdate(
       { clinicId, id, ...NOT_DELETED },
-      { $set: { deletedAt: nowIso(), updatedAt: nowIso() } },
+      { $set: { deletedAt: nowIso(), updatedAt: nowIso(), syncState: "PENDING" } },
       { new: true },
     ).lean();
     return doc !== null;

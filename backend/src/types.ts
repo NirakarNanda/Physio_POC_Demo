@@ -102,18 +102,32 @@ export type UpdateClinicInput = Partial<
   >
 >;
 
-/** PT report fields — reserved now, filled by the later PT-report step. */
+/** One row of a PT management plan (electrotherapy or exercise therapy).
+ *  Ported from HealingHere_POC — instructions carry the duration / reps,
+ *  e.g. { treatment: "TENS", instructions: "8 min" }. */
+export interface TreatmentEntry {
+  treatment: string;
+  /** Duration / dosage / notes, e.g. "8 min" or "3 sets × 10 reps". May be empty. */
+  instructions: string;
+}
+
+/** PT report fields — the HealingHere_POC model, wired for real.
+ *  Height/weight are free text printed exactly as entered ("5.2 ft" /
+ *  "65 kg"). Pain score is written into `observation` via a chip
+ *  ("Pain 5/10"); duration / reps are per-treatment instructions via
+ *  chips — that is why there are no separate painScore/duration/reps
+ *  fields (the earlier reserved shape is superseded by this one). */
 export interface PtReportFields {
-  height?: number; // cm
-  weight?: number; // kg
+  height?: string;
+  weight?: string;
   observation?: string;
   advice?: string;
-  electrotherapy?: string[];
-  exerciseTherapy?: string[];
-  painScore?: number; // 0–10
-  duration?: string;
-  reps?: string;
+  electrotherapy?: TreatmentEntry[];
+  exerciseTherapy?: TreatmentEntry[];
 }
+
+/** Values the PT Report editor works with — all fields present (blank = ""). */
+export type PatientReportValues = Required<PtReportFields>;
 
 export type SyncState = "PENDING" | "SYNCED" | "FAILED";
 
@@ -127,6 +141,8 @@ export interface Patient {
   treatment: string;
   status: PatientStatus;
   nextVisit: string; // ISO date string
+  /** Chief complaint — the PROBLEM section of the PT report. */
+  problem?: string;
   notes: string;
   ptReport?: PtReportFields;
   syncState: SyncState;
@@ -162,7 +178,9 @@ export interface CreatePatientInput {
   treatment: string;
   status: PatientStatus;
   nextVisit: string;
+  problem?: string;
   notes: string;
+  ptReport?: PtReportFields;
 }
 
 export type UpdatePatientInput = Partial<Omit<CreatePatientInput, never>>;
@@ -273,6 +291,19 @@ export interface Db {
   getPatients(clinicId: string): Promise<Patient[]>;
   countPatients(clinicId: string): Promise<number>;
   getPatientById(clinicId: string, id: string): Promise<Patient | null>;
+  /** Patients needing a sheet push: live PENDING/FAILED rows plus
+   *  soft-deleted PENDING/FAILED rows (their deletion propagates to the
+   *  sheet as a row delete). */
+  listPatientsForSync(clinicId: string): Promise<Patient[]>;
+  /** Set only the sync bookkeeping (used by the sync route, never by the
+   *  patient form — so it never re-queues the record it just synced).
+   *  Works on soft-deleted rows too. */
+  setPatientSyncState(
+    clinicId: string,
+    id: string,
+    syncState: SyncState,
+    syncError?: string,
+  ): Promise<Patient | null>;
   createPatient(clinicId: string, input: CreatePatientInput): Promise<Patient>;
   updatePatient(
     clinicId: string,

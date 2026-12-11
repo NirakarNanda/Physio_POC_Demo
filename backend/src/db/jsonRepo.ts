@@ -20,6 +20,7 @@ import type {
 import { DEMO_CLINIC_ID } from "../types";
 import { defaultClinicSettings } from "../lib/clinicDefaults";
 import { storePhone } from "../lib/phones";
+import { cleanPtReport, normalizePtReport } from "../lib/report";
 
 // Offline fallback store: in-memory with persistence to a db.json file.
 // Same shapes as the Mongo implementation (DB_DESIGN.md) — desktop runs a
@@ -188,8 +189,9 @@ function toPatient(raw: Record<string, unknown>): Patient {
     treatment: String(raw.treatment ?? ""),
     status: raw.status === "completed" || raw.status === "follow-up" ? raw.status : "active",
     nextVisit: String(raw.nextVisit ?? ""),
+    problem: raw.problem ? String(raw.problem) : undefined,
     notes: String(raw.notes ?? ""),
-    ptReport: (raw.ptReport as Patient["ptReport"]) ?? undefined,
+    ptReport: normalizePtReport(raw.ptReport),
     syncState: (raw.syncState as Patient["syncState"]) ?? "PENDING",
     syncError: raw.syncError ? String(raw.syncError) : undefined,
     deletedAt: raw.deletedAt ? String(raw.deletedAt) : undefined,
@@ -454,6 +456,39 @@ export class JsonFileDb implements Db {
     return this.livePatients().find((p) => p.clinicId === clinicId && p.id === id) ?? null;
   }
 
+  async listPatientsForSync(clinicId: string): Promise<Patient[]> {
+    // Live PENDING/FAILED rows, plus soft-deleted PENDING/FAILED rows
+    // (their deletion still has to reach the sheet).
+    return this.patients
+      .filter(
+        (p) =>
+          p.clinicId === clinicId &&
+          (p.syncState === "PENDING" || p.syncState === "FAILED"),
+      )
+      .sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
+  }
+
+  async setPatientSyncState(
+    clinicId: string,
+    id: string,
+    syncState: Patient["syncState"],
+    syncError?: string,
+  ): Promise<Patient | null> {
+    // No deletedAt filter: a soft-deleted row's delete-propagation
+    // success is recorded here too.
+    const idx = this.patients.findIndex((p) => p.clinicId === clinicId && p.id === id);
+    if (idx < 0) return null;
+    const updated: Patient = {
+      ...this.patients[idx],
+      syncState,
+      syncError: syncError || undefined,
+      updatedAt: nowIso(),
+    };
+    this.patients[idx] = updated;
+    this.scheduleFlush();
+    return updated;
+  }
+
   async createPatient(clinicId: string, input: CreatePatientInput): Promise<Patient> {
     const now = nowIso();
     const patient: Patient = {
@@ -466,7 +501,9 @@ export class JsonFileDb implements Db {
       treatment: input.treatment,
       status: input.status,
       nextVisit: toVisitDate(input.nextVisit),
+      problem: input.problem || undefined,
       notes: input.notes,
+      ptReport: cleanPtReport(input.ptReport),
       syncState: "PENDING",
       createdAt: now,
       updatedAt: now,
@@ -495,7 +532,16 @@ export class JsonFileDb implements Db {
       treatment: patch.treatment ?? current.treatment,
       status: patch.status ?? current.status,
       nextVisit: patch.nextVisit !== undefined ? toVisitDate(patch.nextVisit) : current.nextVisit,
+      problem:
+        patch.problem !== undefined
+          ? patch.problem || undefined
+          : current.problem,
       notes: patch.notes ?? current.notes,
+      ptReport:
+        "ptReport" in patch ? cleanPtReport(patch.ptReport) : current.ptReport,
+      // Any data edit re-queues the record for the sheet sync.
+      syncState: "PENDING",
+      syncError: undefined,
       updatedAt: nowIso(),
     };
     this.patients[idx] = updated;
@@ -504,12 +550,18 @@ export class JsonFileDb implements Db {
   }
 
   async deletePatient(clinicId: string, id: string): Promise<boolean> {
-    // Soft delete — the row stays, deletedAt marks it gone.
+    // Soft delete — the row stays, deletedAt marks it gone. It stays
+    // PENDING so the next sync deletes its sheet row too.
     const idx = this.patients.findIndex(
       (p) => p.clinicId === clinicId && p.id === id && !p.deletedAt,
     );
     if (idx < 0) return false;
-    this.patients[idx] = { ...this.patients[idx], deletedAt: nowIso(), updatedAt: nowIso() };
+    this.patients[idx] = {
+      ...this.patients[idx],
+      deletedAt: nowIso(),
+      updatedAt: nowIso(),
+      syncState: "PENDING",
+    };
     this.scheduleFlush();
     return true;
   }

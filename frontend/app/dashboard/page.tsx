@@ -13,6 +13,7 @@ import {
 } from "recharts";
 import AppShell from "@/components/AppShell";
 import BookAppointmentModal from "@/components/BookAppointmentModal";
+import PtReportDialog from "@/components/PtReportDialog";
 import { useTheme } from "@/components/theme/ThemeProvider";
 import { fraunces } from "@/lib/fonts";
 import { gsap, useGSAP } from "@/lib/gsap";
@@ -110,6 +111,7 @@ export default function DashboardPage() {
   const [bookSaving, setBookSaving] = useState(false);
   const [bookError, setBookError] = useState("");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [reportPatientId, setReportPatientId] = useState<string | null>(null);
 
   const load = async (alive: () => boolean) => {
     try {
@@ -384,6 +386,15 @@ export default function DashboardPage() {
                       <span className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold capitalize ${apptChip(a.status)}`}>
                         {a.status}
                       </span>
+                      {a.patientId && (
+                        <button
+                          onClick={() => setReportPatientId(a.patientId!)}
+                          title="Open PT report"
+                          className="shrink-0 rounded-full border border-teal-700/25 bg-teal-50/70 px-3 py-1 text-xs font-semibold text-teal-800 transition-colors hover:border-teal-700/60 hover:text-teal-900 dark:border-teal-300/25 dark:bg-teal-950/40 dark:text-teal-200 dark:hover:border-teal-300/60 dark:hover:text-teal-100"
+                        >
+                          Report
+                        </button>
+                      )}
                       {a.status === "scheduled" && (
                         <div className="flex shrink-0 gap-1.5">
                           <button
@@ -474,9 +485,17 @@ export default function DashboardPage() {
                   <div key={p.id} className="glass-pill rounded-2xl bg-white/40 p-4 transition-all hover:-translate-y-0.5 dark:bg-white/[0.05]">
                     <p className="text-sm font-semibold">{p.name}</p>
                     <p className="mt-0.5 text-xs text-ink/50 dark:text-white/45">{p.treatment}</p>
-                    <p className="mt-2 text-xs font-semibold uppercase tracking-[0.14em] text-ink/60 dark:text-mint-200/80">
-                      {formatDate(p.nextVisit)}
-                    </p>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-ink/60 dark:text-mint-200/80">
+                        {formatDate(p.nextVisit)}
+                      </p>
+                      <button
+                        onClick={() => setReportPatientId(p.id)}
+                        className="rounded-full border border-teal-700/25 bg-teal-50/70 px-3 py-1 text-xs font-semibold text-teal-800 transition-colors hover:border-teal-700/60 hover:text-teal-900 dark:border-teal-300/25 dark:bg-teal-950/40 dark:text-teal-200 dark:hover:border-teal-300/60 dark:hover:text-teal-100"
+                      >
+                        Report
+                      </button>
+                    </div>
                   </div>
                 ))}
             </div>
@@ -491,6 +510,13 @@ export default function DashboardPage() {
         error={bookError}
         onClose={() => setBookOpen(false)}
         onSave={saveBooking}
+      />
+
+      <PtReportDialog
+        patientId={reportPatientId}
+        open={reportPatientId !== null}
+        onClose={() => setReportPatientId(null)}
+        onSaved={refresh}
       />
     </AppShell>
   );

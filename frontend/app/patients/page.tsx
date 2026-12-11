@@ -4,11 +4,13 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { useSearchParams } from "next/navigation";
 import AppShell from "@/components/AppShell";
 import PatientModal from "@/components/PatientModal";
+import PtReportDialog from "@/components/PtReportDialog";
 import StatusBadge from "@/components/StatusBadge";
 import { useToast } from "@/components/Toast";
 import { fraunces } from "@/lib/fonts";
 import { gsap, useGSAP } from "@/lib/gsap";
 import { api, formatDate, type Patient, type PatientStatus } from "@/lib/api";
+import { syncBadgeText, syncStateLabel, type SyncStatus } from "@/lib/sync";
 import { useRequireAuth } from "@/lib/auth";
 
 type StatusFilter = "all" | PatientStatus;
@@ -92,6 +94,19 @@ function PatientsContent() {
   const [deleting, setDeleting] = useState<Patient | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
 
+  const [reportPatientId, setReportPatientId] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const [syncing, setSyncing] = useState(false);
+
+  const loadSyncStatus = useCallback(async () => {
+    try {
+      setSyncStatus(await api.getSyncStatus());
+    } catch {
+      // Sync status is advisory — the patients list still works without it.
+      setSyncStatus(null);
+    }
+  }, []);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
@@ -103,7 +118,36 @@ function PatientsContent() {
     } finally {
       setLoading(false);
     }
-  }, []);
+    loadSyncStatus();
+  }, [loadSyncStatus]);
+
+  const syncNow = async () => {
+    setSyncing(true);
+    try {
+      const r = await api.syncNow();
+      if (!r.configured) {
+        toast(
+          "Google Sheets is not connected — set APPS_SCRIPT_URL on the backend to enable patient sync",
+          "info",
+        );
+      } else if (r.failed > 0) {
+        toast(`${r.synced} synced · ${r.failed} failed — check the sheet and retry`, "error");
+      } else {
+        toast(r.synced > 0 ? `${r.synced} patient${r.synced === 1 ? "" : "s"} synced to Sheets` : "Everything is already synced", "success");
+      }
+    } catch (e) {
+      toast(e instanceof Error ? e.message : "Sync failed", "error");
+    } finally {
+      setSyncing(false);
+      loadSyncStatus();
+      try {
+        const r = await api.listPatients();
+        setPatients(r.patients);
+      } catch {
+        // Keep the list as-is if the refresh fails.
+      }
+    }
+  };
 
   useEffect(() => {
     load();
@@ -190,6 +234,7 @@ function PatientsContent() {
         toast("Patient added", "success");
       }
       setModalOpen(false);
+      loadSyncStatus();
     } catch (e) {
       setModalError(e instanceof Error ? e.message : "Save failed");
     } finally {
@@ -205,6 +250,7 @@ function PatientsContent() {
       setPatients((ps) => ps.filter((p) => p.id !== deleting.id));
       toast("Patient deleted", "success");
       setDeleting(null);
+      loadSyncStatus();
     } catch (e) {
       toast(e instanceof Error ? e.message : "Delete failed", "error");
     } finally {
@@ -250,12 +296,41 @@ function PatientsContent() {
               {loading ? "Loading records…" : `${visible.length} of ${patients.length} patients`}
             </p>
           </div>
-          <button
-            onClick={openAdd}
-            className="self-start rounded-full bg-ink px-6 py-3 text-sm font-semibold text-ivory shadow-soft transition-all hover:-translate-y-0.5 hover:shadow-lift dark:bg-mint-300 dark:text-abyss-950 sm:self-auto"
-          >
-            + Add patient
-          </button>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            {/* Google Sheets sync */}
+            <div className="glass flex items-center gap-3 rounded-full py-2 pl-4 pr-2">
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  !syncStatus
+                    ? "bg-slate-300 dark:bg-slate-600"
+                    : !syncStatus.configured
+                      ? "bg-slate-400 dark:bg-slate-500"
+                      : syncStatus.failed > 0
+                        ? "bg-red-500"
+                        : syncStatus.pending > 0
+                          ? "bg-amber-500"
+                          : "bg-emerald-500"
+                }`}
+                aria-hidden
+              />
+              <span className="text-xs font-semibold text-ink/70 dark:text-white/65">
+                {syncStatus ? syncBadgeText(syncStatus) : "Sync status…"}
+              </span>
+              <button
+                onClick={syncNow}
+                disabled={syncing}
+                className="rounded-full bg-ink px-3.5 py-1.5 text-xs font-semibold text-ivory transition-colors hover:opacity-90 disabled:opacity-60 dark:bg-mint-300 dark:text-abyss-950"
+              >
+                {syncing ? "Syncing…" : "Sync now"}
+              </button>
+            </div>
+            <button
+              onClick={openAdd}
+              className="self-start rounded-full bg-ink px-6 py-3 text-sm font-semibold text-ivory shadow-soft transition-all hover:-translate-y-0.5 hover:shadow-lift dark:bg-mint-300 dark:text-abyss-950 sm:self-auto"
+            >
+              + Add patient
+            </button>
+          </div>
         </div>
 
         {error && (
@@ -357,7 +432,18 @@ function PatientsContent() {
                 visible.map((p) => (
                   <tr key={p.id} className="border-b border-ink/[0.06] transition-colors last:border-0 hover:bg-ink/[0.025] dark:border-white/[0.06] dark:hover:bg-white/[0.025]">
                     <td className="px-7 py-5">
-                      <p className="font-semibold">{p.name}</p>
+                      <p className="font-semibold">
+                        {p.name}
+                        {p.syncState && p.syncState !== "SYNCED" && (
+                          <span
+                            title={syncStateLabel(p.syncState)}
+                            className={`ml-2 inline-block h-2 w-2 rounded-full align-middle ${
+                              p.syncState === "FAILED" ? "bg-red-500" : "bg-amber-500"
+                            }`}
+                            aria-label={syncStateLabel(p.syncState)}
+                          />
+                        )}
+                      </p>
                       <p className="mt-0.5 text-xs text-ink/50 dark:text-white/45">Age {p.age}</p>
                     </td>
                     <td className="px-6 py-5">
@@ -369,6 +455,12 @@ function PatientsContent() {
                     <td className="px-6 py-5 font-medium text-ink/80 dark:text-white/75">{formatDate(p.nextVisit)}</td>
                     <td className="px-6 py-5">
                       <div className="flex justify-end gap-2">
+                        <button
+                          onClick={() => setReportPatientId(p.id)}
+                          className="rounded-full border border-teal-700/25 bg-teal-50/70 px-4 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:border-teal-700/60 hover:text-teal-900 dark:border-teal-300/25 dark:bg-teal-950/40 dark:text-teal-200 dark:hover:border-teal-300/60 dark:hover:text-teal-100"
+                        >
+                          Report
+                        </button>
                         <button
                           onClick={() => openEdit(p)}
                           className="rounded-full border border-ink/15 px-4 py-1.5 text-xs font-semibold text-ink/70 transition-colors hover:border-ink/45 hover:text-ink dark:border-white/15 dark:text-white/60 dark:hover:border-white/45 dark:hover:text-white"
@@ -440,6 +532,12 @@ function PatientsContent() {
                   </div>
                   <div className="flex gap-2">
                     <button
+                      onClick={() => setReportPatientId(p.id)}
+                      className="rounded-full border border-teal-700/25 bg-teal-50/70 px-4 py-1.5 text-xs font-semibold text-teal-800 dark:border-teal-300/25 dark:bg-teal-950/40 dark:text-teal-200"
+                    >
+                      Report
+                    </button>
+                    <button
                       onClick={() => openEdit(p)}
                       className="rounded-full border border-ink/15 px-4 py-1.5 text-xs font-semibold text-ink/70 dark:border-white/15 dark:text-white/60"
                     >
@@ -465,6 +563,16 @@ function PatientsContent() {
           error={modalError}
           onClose={() => setModalOpen(false)}
           onSave={save}
+        />
+
+        <PtReportDialog
+          patientId={reportPatientId}
+          open={reportPatientId !== null}
+          onClose={() => setReportPatientId(null)}
+          onSaved={(updated) => {
+            setPatients((ps) => ps.map((p) => (p.id === updated.id ? updated : p)));
+            loadSyncStatus();
+          }}
         />
 
         {deleting && (

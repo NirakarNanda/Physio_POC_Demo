@@ -3,6 +3,27 @@ export const API_URL =
 
 export type PatientStatus = "active" | "completed" | "follow-up";
 
+/** One row of a PT management plan (electrotherapy or exercise therapy). */
+export interface TreatmentEntry {
+  treatment: string;
+  /** Duration / dosage / notes, e.g. "8 min" or "3 sets × 10 reps". */
+  instructions: string;
+}
+
+/** PT report fields (HealingHere model): free-text height/weight, treatment
+ *  entries with per-treatment instructions. Pain score lives in
+ *  `observation` via a chip; duration/reps are instructions. */
+export interface PtReportFields {
+  height?: string;
+  weight?: string;
+  observation?: string;
+  advice?: string;
+  electrotherapy?: TreatmentEntry[];
+  exerciseTherapy?: TreatmentEntry[];
+}
+
+export type SyncState = "PENDING" | "SYNCED" | "FAILED";
+
 export interface Patient {
   id: string;
   name: string;
@@ -12,7 +33,13 @@ export interface Patient {
   treatment: string;
   status: PatientStatus;
   nextVisit: string;
+  /** Chief complaint — the PROBLEM section of the PT report. */
+  problem?: string;
   notes?: string;
+  ptReport?: PtReportFields;
+  syncState?: SyncState;
+  syncError?: string;
+  updatedAt?: string;
   createdAt: string;
 }
 
@@ -242,6 +269,57 @@ export const api = {
     }),
   deletePatient: (id: string) =>
     request<{ ok: boolean }>(`/api/patients/${id}`, { method: "DELETE" }),
+  getPatientReport: (id: string) =>
+    request<{ patient: Patient; clinic: Clinic }>(`/api/patients/${id}/report`),
+
+  getSyncStatus: () =>
+    request<{
+      configured: boolean;
+      pending: number;
+      failed: number;
+      synced: number;
+      total: number;
+    }>("/api/sync/status"),
+  syncNow: () =>
+    request<{
+      ok: boolean;
+      configured: boolean;
+      synced: number;
+      failed: number;
+      message?: string;
+      results: Array<{ id: string; status: string; error?: string }>;
+    }>("/api/sync", { method: "POST" }),
+
+  listPublicClinics: () =>
+    request<{
+      clinics: Array<{
+        id: string;
+        slug: string;
+        name: string;
+        city: string;
+        treatments: TreatmentFee[];
+        defaultFee: number;
+      }>;
+    }>("/api/public/clinics"),
+  bookVisit: (payload: {
+    clinic?: string;
+    clinicId?: string;
+    slug?: string;
+    name: string;
+    phone: string;
+    email?: string;
+    date: string;
+    time?: string;
+    treatment?: string;
+    problem?: string;
+    message?: string;
+  }) =>
+    request<{
+      ok: boolean;
+      appointment: Appointment;
+      emailSent: boolean;
+      mailConfigured: boolean;
+    }>("/api/public/book", { method: "POST", body: JSON.stringify(payload) }),
 
   todayAppointments: () =>
     request<{ appointments: Appointment[] }>("/api/appointments/today"),

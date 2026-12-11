@@ -338,10 +338,16 @@ It is the human counterpart of the sheet registry — same data, clickable.
 
 ## E. Porting plan — ordered, source → destination
 
-**Step 0 — fetch the real source (prerequisite for steps 4–6).**
-`git clone https://github.com/NirakarNanda/HealingHere_POC.git ~/workspace/repos/HealingHere_POC`
-and verify the PT-report + sync files exist (names in §B2 are from memory — confirm on disk
-before estimating step 4–6). The local Healing_Here clone contributes steps 7–8 only.
+**Status 2026-12-11: steps 0, 4, 5, 6, 7 BUILT + verified** (commit pending below).
+HealingHere_POC cloned to `~/workspace/repos/HealingHere_POC`; PT report, WhatsApp,
+Sheets patient sync and public booking + email all ported, typechecked, built and
+smoke-tested (API 18/18, print-to-PDF exactly 1 A4 page for a typical and a maximal
+report, cross-clinic isolation, sync degrades cleanly without `APPS_SCRIPT_URL`,
+booking saves with `emailSent:false` when mail env is unset). Remaining: step 8
+(clinic branding — partly done via Clinic profile/AppShell) and step 9 (Phase 2).
+
+**Step 0 — fetch the real source (prerequisite for steps 4–6).** — DONE 2026-12-11:
+cloned to `~/workspace/repos/HealingHere_POC`, PT-report + sync files verified on disk.
 
 | # | Work | Source | Destination / change |
 |---|---|---|---|
@@ -349,10 +355,10 @@ before estimating step 4–6). The local Healing_Here clone contributes steps 7�
 | 2 | **Signup + clinic model** | MoveWell `routes/auth.ts`, `seed.ts`; Healing_Here `src/app/login/page.tsx` (zod pattern) | New `POST /api/auth/signup` (`routes/auth.ts`); new `frontend/app/signup/page.tsx` + landing CTA (`app/page.tsx`); `seed.ts` demo-clinic path; `GET/PATCH /api/clinics/me` (new `routes/clinics.ts`) + "Clinic profile" settings section (`app/settings/page.tsx`, `lib/settings-sections.ts`) |
 | 3 | **Sheet registry** | HealingHere_POC `google-apps-script/Code.gs` + `APPS_SCRIPT_URL` pattern | New `backend/src/lib/sheets.ts`, new `google-apps-script/Code.gs`, new `backend/src/routes/admin.ts` (Nirakar-only sync/list); signup calls `appendClinicRow` best-effort |
 | 3b | **Developer dashboard + approval gate** | Plan §C5 | New `frontend/app/admin/page.tsx` + `backend/src/routes/admin.ts` (list/detail/approve/cancel/registry-sync) + `requireAdmin` middleware; login refuses `pending` clinics (403 "awaiting approval"); approval starts the 7-day trial |
-| 4 | **PT report** | HealingHere_POC PtReportFields editor + report dialog + print CSS + jsPDF | New `frontend/components/PtReportDialog.tsx` + `PtReportFields.tsx`; `Patient` type gains report fields (`types.ts`, both repos, Sheet columns per §B2); report button on `app/patients/page.tsx` row + dashboard; new `GET /api/patients/:id/report` (scoped); add `jspdf` to `frontend/package.json`; per-clinic treatment lists (§C1) |
-| 5 | **WhatsApp send** | HealingHere_POC wa.me Save & Send flow | Inside `PtReportDialog.tsx`: phone validation (Indian 10-digit → `91…`), `wa.me/<phone>?text=<summary>` popup-safe open, PDF download alongside; **no** WhatsApp Business API in v1 (§B2 — cost decision already made) |
-| 6 | **Google Sheets patient sync** | HealingHere_POC sync layer + `Code.gs` | New `frontend/lib/sync.ts` (PENDING/SYNCED/FAILED states, Sync Now, Retry) + `backend/src/routes/sync.ts`; extend `google-apps-script/Code.gs` with patient upsert + `HEADERS` incl. report columns; **patients only in v1**, appointments sync is Phase 2 |
-| 7 | **Public booking + email** | Healing_Here `src/app/api/bookAppointment/route.ts`, `src/helper/AppointmentMail.ts`, `src/config/mailer.ts`, `src/model/appointment.model.ts` | New public route `POST /api/public/book` (no auth; per-clinic via `?clinic=<id>` or clinic slug, rate-limited); new `backend/src/lib/mailer.ts` (nodemailer, env `MAIL_HOST/USER/PASS`); booking lands as `scheduled` appointment + email to the clinic's own email (not a hard-coded inbox); public booking form on the landing page (or per-clinic page) |
+| 4 | **PT report — DONE 2026-12-11** | HealingHere_POC PtReportFields editor + report dialog + print CSS + jsPDF | `frontend/components/PtReportDialog.tsx` + `PtReportFields.tsx` + `SuggestionChips.tsx`, `frontend/lib/report.ts` (pure helpers + jsPDF generator); `Patient` gains `problem` + `ptReport` (`types.ts`, both repos, Sheet columns); report button on `app/patients/page.tsx` row + dashboard; `GET /api/patients/:id/report` (scoped, returns patient + Clinic for the header); `jspdf` added. Model = HealingHere shape (`{treatment, instructions}[]`, height/weight strings, pain score as chips — NOT the reserved `painScore/duration/reps` fields; DB_DESIGN.md §6 updated). 1-page A4 via visibility/position print fix + measure-and-scale. Hardening: `clinic.settings?.googleReviewUrl` optional-chained (report lib ×2, dialog ×1). |
+| 5 | **WhatsApp send — DONE 2026-12-11** | HealingHere_POC wa.me Save & Send flow | Inside `PtReportDialog.tsx`: phone validation (Indian 10-digit → `91…`), `wa.me/<phone>?text=<summary>` popup-safe open, PDF download alongside, native share sheet when available; **no** WhatsApp Business API in v1 (§B2 — cost decision already made) |
+| 6 | **Google Sheets patient sync — DONE 2026-12-11** | HealingHere_POC sync layer + `Code.gs` | Server-first (no IndexedDB): `backend/src/routes/sync.ts` (`GET /status`, `POST /sync`), `frontend/lib/sync.ts` (PENDING/SYNCED/FAILED states, Sync Now, per-row dots, "Sheets not connected" badge); `google-apps-script/Code.gs` extended with `Patients` sheet (upsert keyed on `patientId`, delete, HEADERS incl. report columns); any patient edit re-queues PENDING; **patients only in v1**, appointments sync is Phase 2. Redeploy `Code.gs` as a new version of the same deployment (URL stable); `SPREADSHEET_ID` still to paste. |
+| 7 | **Public booking + email — DONE 2026-12-11** | Healing_Here `src/app/api/bookAppointment/route.ts`, `src/helper/AppointmentMail.ts`, `src/config/mailer.ts`, `src/model/appointment.model.ts` | `GET /api/public/clinics` (active only) + rate-limited `POST /api/public/book` (20/15 min/IP, `?clinic=<slug>` or id); `backend/src/lib/mailer.ts` (nodemailer, env `MAIL_HOST/MAIL_PORT/MAIL_USER/MAIL_PASS` — optional, booking still saves and reports `emailSent`); booking lands as `scheduled` appointment (no patient record — clinic converts on arrival) + email to the clinic's own email (not a hard-coded inbox); "Book a visit" section on the landing page (clinic picker, treatment + fee, date/time slots, success confirmation) |
 | 8 | **Clinic branding / content** | Healing_Here `src/config/clinic.ts` pattern | Replace hard-coded clinic strings with `Clinic` fields (§C1); `AppShell` shows clinic name; landing "doctor band" becomes per-clinic when viewed on a clinic page |
 | 9 | **Defer to Phase 2 (do not port now)** | Healing_Here reviews shelf, achievements videos, public site sections | Per-clinic public profile pages w/ Google reviews + achievements; multi-doctor invites; Razorpay; appointment sync; per-clinic subdomains |
 

@@ -9,6 +9,13 @@ import {
   type Patient,
   type PatientStatus,
 } from "@/lib/api";
+import {
+  blankReportValues,
+  cleanReportValues,
+  reportValuesFromPatient,
+  type PatientReportValues,
+} from "@/lib/report";
+import PtReportFields from "./PtReportFields";
 
 interface Props {
   open: boolean;
@@ -27,11 +34,14 @@ const EMPTY = {
   treatment: TREATMENTS[0],
   status: "active" as PatientStatus,
   nextVisit: "",
+  problem: "",
   notes: "",
 };
 
 export default function PatientModal({ open, patient, saving, error, onClose, onSave }: Props) {
   const [form, setForm] = useState(EMPTY);
+  const [report, setReport] = useState<PatientReportValues>(blankReportValues());
+  const [showReport, setShowReport] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -44,10 +54,24 @@ export default function PatientModal({ open, patient, saving, error, onClose, on
           treatment: patient.treatment,
           status: patient.status,
           nextVisit: toDateInput(patient.nextVisit),
+          problem: patient.problem ?? "",
           notes: patient.notes ?? "",
         });
+        const existing = reportValuesFromPatient(patient);
+        setReport(existing);
+        // Open the section when the patient already has report data.
+        setShowReport(
+          existing.height !== "" ||
+            existing.weight !== "" ||
+            existing.observation !== "" ||
+            existing.advice !== "" ||
+            existing.electrotherapy.length > 0 ||
+            existing.exerciseTherapy.length > 0,
+        );
       } else {
         setForm(EMPTY);
+        setReport(blankReportValues());
+        setShowReport(false);
       }
     }
   }, [open, patient]);
@@ -79,7 +103,9 @@ export default function PatientModal({ open, patient, saving, error, onClose, on
       nextVisit: form.nextVisit
         ? new Date(form.nextVisit).toISOString()
         : new Date().toISOString(),
+      problem: form.problem.trim() || undefined,
       notes: form.notes.trim() || undefined,
+      ptReport: cleanReportValues(report),
     });
   };
 
@@ -96,7 +122,9 @@ export default function PatientModal({ open, patient, saving, error, onClose, on
       aria-label={patient ? "Edit patient" : "Add patient"}
     >
       <div
-        className="animate-fade-up slim-scroll glass-deep max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-[1.75rem] p-6 sm:p-8"
+        className={`animate-fade-up slim-scroll glass-deep max-h-[92vh] w-full overflow-y-auto rounded-[1.75rem] p-6 sm:p-8 ${
+          showReport ? "max-w-2xl" : "max-w-lg"
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
@@ -157,8 +185,39 @@ export default function PatientModal({ open, patient, saving, error, onClose, on
             <input id="pm-nextVisit" type="date" value={form.nextVisit} onChange={(e) => set("nextVisit", e.target.value)} className={inputCls} />
           </div>
           <div className="col-span-2">
+            <label className={labelCls} htmlFor="pm-problem">Problem (chief complaint)</label>
+            <input id="pm-problem" value={form.problem} onChange={(e) => set("problem", e.target.value)} placeholder="e.g. Lower back pain since 2 weeks" className={inputCls} />
+          </div>
+          <div className="col-span-2">
             <label className={labelCls} htmlFor="pm-notes">Notes</label>
             <textarea id="pm-notes" rows={3} value={form.notes} onChange={(e) => set("notes", e.target.value)} placeholder="Allergies, concerns, treatment plan…" className={`${inputCls} resize-none`} />
+          </div>
+
+          <div className="col-span-2 rounded-2xl border border-ink/10 bg-white/30 dark:border-white/10 dark:bg-white/[0.03]">
+            <button
+              type="button"
+              onClick={() => setShowReport((v) => !v)}
+              aria-expanded={showReport}
+              className="flex w-full items-center justify-between px-4 py-3 text-left"
+            >
+              <span>
+                <span className="block text-sm font-semibold text-ink dark:text-white/90">
+                  PT Report
+                </span>
+                <span className="mt-0.5 block text-xs text-ink/50 dark:text-white/45">
+                  Height, weight, observation, advice and the PT management plan — prints on
+                  the one-page report.
+                </span>
+              </span>
+              <span className="ml-3 shrink-0 text-lg text-ink/40 dark:text-white/40" aria-hidden>
+                {showReport ? "−" : "+"}
+              </span>
+            </button>
+            {showReport && (
+              <div className="border-t border-ink/10 px-4 py-4 dark:border-white/10">
+                <PtReportFields values={report} onChange={setReport} idPrefix="pm-report" compact />
+              </div>
+            )}
           </div>
 
           {error && (
