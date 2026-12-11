@@ -167,7 +167,7 @@ export const api = {
       { method: "POST", body: JSON.stringify(payload) },
     ),
   me: () =>
-    request<{ ok: boolean; user: User; clinic: ClinicSummary | null; isAdmin: boolean }>("/api/auth/me"),
+    request<{ ok: boolean; user: User; clinic: ClinicSummary | null }>("/api/auth/me"),
   logout: () => request<{ ok: boolean }>("/api/auth/logout", { method: "POST" }),
   changePassword: (currentPassword: string, newPassword: string) =>
     request<{ ok: boolean }>("/api/auth/change-password", {
@@ -187,6 +187,15 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+
+  adminLogin: (email: string, password: string) =>
+    request<{ ok: boolean; email: string }>("/api/admin/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  adminLogout: () => request<{ ok: boolean }>("/api/admin/logout", { method: "POST" }),
+  adminMe: () =>
+    request<{ ok: boolean; admin: { email: string } }>("/api/admin/me"),
 
   listAdminClinics: () => request<{ clinics: AdminClinic[] }>("/api/admin/clinics"),
   getAdminClinic: (id: string) => request<{ clinic: AdminClinic }>(`/api/admin/clinics/${id}`),

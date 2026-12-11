@@ -3,7 +3,6 @@ import { randomUUID } from "crypto";
 import { Router } from "express";
 import { SESSION_COOKIE_NAME } from "../config";
 import { getDb } from "../db";
-import { isAdminEmail } from "../middleware/admin";
 import { requireAuth, type SessionUser } from "../middleware/auth";
 import { appendClinicRow } from "../lib/sheets";
 import { isReadOnly, syncPlanStatusIfNeeded, trialDaysLeft } from "../lib/plans";
@@ -225,7 +224,9 @@ authRouter.post("/login", async (req, res) => {
   });
 });
 
-// GET /api/auth/me -> 200 {ok:true, user, clinic, isAdmin} when session valid, 401 otherwise
+// GET /api/auth/me -> 200 {ok:true, user, clinic} when session valid, 401 otherwise
+// (Admin status is NOT reported here — admin is a separate session now,
+// see /api/admin/me.)
 authRouter.get("/me", async (req, res) => {
   const user = req.session.user;
   if (!user?.email) {
@@ -238,7 +239,6 @@ authRouter.get("/me", async (req, res) => {
     ok: true,
     user: { name: user.name, email: user.email, role: user.role },
     clinic: current ? clinicSummary(current) : null,
-    isAdmin: isAdminEmail(user.email),
   });
 });
 

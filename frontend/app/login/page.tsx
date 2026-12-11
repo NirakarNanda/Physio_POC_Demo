@@ -264,6 +264,15 @@ export default function LoginPage() {
                 Register your clinic
               </Link>
             </p>
+            <p className="mt-3 text-center text-[12.5px] text-ink/40 dark:text-white/35">
+              Are you the developer?{" "}
+              <Link
+                href="/admin/login"
+                className="font-semibold text-ink/60 underline decoration-ink/25 underline-offset-4 transition-colors hover:text-ink hover:decoration-ink dark:text-white/60 dark:decoration-white/25 dark:hover:text-white dark:hover:decoration-white"
+              >
+                Developer login →
+              </Link>
+            </p>
           </div>
 
           <p

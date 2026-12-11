@@ -112,12 +112,15 @@ The POC is now a multi-clinic subscription product. Full spec: [SAAS_PLAN.md](./
 - **Approval gate.** `POST /api/auth/signup` creates a pending clinic (7-day trial starts on approval, not signup). Login refuses pending/cancelled clinics with 403 "awaiting approval". Approve from the developer dashboard or the Google Sheet registry.
 - **Plans.** Trial 7 days (full features) → Basic ₹399/mo. Payments are manual UPI in v1 — Nirakar records them from the developer dashboard (`POST /api/admin/clinics/:id/payments`), which activates/extends Basic by 30 days. Expired trial / past_due → read-only (GETs allowed, writes 402).
 - **Developer dashboard** (`/admin`, super-admin only): all clinics with status pills and trial countdowns, approve/cancel, drill into any clinic's patients/appointments/revenue (read-only), record payments, "Sync from sheet". Every admin action is audit-logged.
+  - **Developer login (the entry point).** A dedicated sign-in at `/admin/login` — separate from Clinic Login, with its own session that carries no clinic and can never touch clinic routes. Find it via the small "Developer login →" link under the Clinic Login card and in the landing footer. Enable it in `backend/.env`: `ADMIN_EMAILS` (comma-separated developer emails) + `ADMIN_PASSWORD` (strong password, backend `.env` only, never committed). Without them, `/admin/login` answers 503 "Admin login is not configured" and the backend logs a warning at boot. No clinic sign-in — however allow-listed — can reach `/admin` anymore.
 - **Tenancy.** Every record is scoped by `clinicId`; `/:id` lookups are `findOne({ clinicId, id })`. Admin reads bypass tenancy only through explicit `asAdmin` service functions, audit-logged. Patients are soft-deleted (`deletedAt`).
 - **Sheet registry.** Signup writes a row (best-effort) to the Google Sheet via Apps Script; `GET /api/admin/registry-sync` pulls sheet rows and pushes missing clinics. See [google-apps-script/Code.gs](./google-apps-script/Code.gs). The backend tolerates an unset `APPS_SCRIPT_URL` — signup never blocks on the sheet.
 
 ### SaaS env (backend/.env)
 
-- `ADMIN_EMAILS` — comma-separated developer (super-admin) emails for `/api/admin` and `/admin`; falls back to `ADMIN_EMAIL`.
+- `ADMIN_EMAILS` — comma-separated developer (super-admin) emails for the developer login (`/admin/login`) and `/api/admin`; falls back to `ADMIN_EMAIL`.
+- `ADMIN_PASSWORD` — developer login password (strong, backend `.env` only, never committed). Checked timing-safe; wrong credentials answer a generic 401. This is NOT the demo clinic password.
+- `DEMO_DOCTOR_PASSWORD` — demo clinic doctor password used by the seed (default `demo1234` when unset).
 - `APPS_SCRIPT_URL` — Apps Script web-app `/exec` URL for the clinic registry (optional; signup works without it).
 - `REQUIRE_MONGO=true` — hosted SaaS: fail loudly at boot if Atlas is unreachable instead of silently falling back to the JSON file.
 

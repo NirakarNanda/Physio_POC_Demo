@@ -344,6 +344,10 @@ export default function LandingPage() {
       <footer className="border-t border-[#23403d]/10 py-8 text-center text-[11px] font-medium tracking-wide text-[#23403d]/40 dark:border-white/10 dark:text-white/35">
         © 2026 MoveWell Physiotherapy Studio · Designed &amp; built by Nirakar
         Nanda
+        {" · "}
+        <Link href="/admin/login" className="underline decoration-[#23403d]/25 underline-offset-4 transition-colors hover:text-[#23403d] hover:decoration-[#23403d] dark:decoration-white/25 dark:hover:text-white dark:hover:decoration-white">
+          Developer login
+        </Link>
       </footer>
     </div>
   );

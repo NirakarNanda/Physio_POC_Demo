@@ -223,6 +223,8 @@ export type AuditAction =
   | "clinic.cancelled"
   | "plan.changed"
   | "admin.clinic.viewed"
+  | "admin.login"
+  | "admin.logout"
   | "payment.recorded"
   | "registry.synced";
 

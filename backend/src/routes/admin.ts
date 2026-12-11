@@ -1,7 +1,6 @@
 import { Router } from "express";
 import { getDb } from "../db";
 import { requireAdmin } from "../middleware/admin";
-import { requireAuth, type SessionUser } from "../middleware/auth";
 import {
   fetchRegistryRows,
   isSheetsConfigured,
@@ -21,12 +20,13 @@ import { TRIAL_DAYS } from "../lib/plans";
 
 export const adminRouter = Router();
 
-// All admin routes: signed-in developer only (ADMIN_EMAILS allow-list).
-adminRouter.use(requireAuth, requireAdmin);
+// All admin routes: dedicated developer session only (POST /api/admin/login).
+// A clinic session — however allow-listed — is NOT admin anymore.
+adminRouter.use(requireAdmin);
 
 function adminCtx(req: Express.Request): { asAdmin: true; actorEmail: string } {
-  const session = req.session as unknown as { user?: SessionUser };
-  return { asAdmin: true, actorEmail: session.user?.email ?? "unknown" };
+  const session = req.session as unknown as { admin?: { email?: string } };
+  return { asAdmin: true, actorEmail: session.admin?.email ?? "unknown" };
 }
 
 function trialEndsAtFromNow(): string {

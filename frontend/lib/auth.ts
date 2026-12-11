@@ -7,7 +7,6 @@ import { api, type ClinicSummary, type User } from "@/lib/api";
 interface AuthState {
   user: User | null;
   clinic: ClinicSummary | null;
-  isAdmin: boolean;
   loading: boolean;
 }
 
@@ -16,7 +15,6 @@ export function useAuth() {
   const [state, setState] = useState<AuthState>({
     user: null,
     clinic: null,
-    isAdmin: false,
     loading: true,
   });
 
@@ -25,10 +23,10 @@ export function useAuth() {
     api
       .me()
       .then((r) => {
-        if (alive) setState({ user: r.user, clinic: r.clinic, isAdmin: r.isAdmin, loading: false });
+        if (alive) setState({ user: r.user, clinic: r.clinic, loading: false });
       })
       .catch(() => {
-        if (alive) setState({ user: null, clinic: null, isAdmin: false, loading: false });
+        if (alive) setState({ user: null, clinic: null, loading: false });
       });
     return () => {
       alive = false;
@@ -50,7 +48,7 @@ export function useAuth() {
     } catch {
       /* ignore */
     }
-    setState({ user: null, clinic: null, isAdmin: false, loading: false });
+    setState({ user: null, clinic: null, loading: false });
     router.replace("/login");
   }, [router]);
 
@@ -69,5 +67,56 @@ export function useRequireAuth() {
   useEffect(() => {
     if (!auth.loading && !auth.user) router.replace("/login");
   }, [auth.loading, auth.user, router]);
+  return auth;
+}
+
+interface AdminAuthState {
+  admin: { email: string } | null;
+  loading: boolean;
+}
+
+/**
+ * Developer (super-admin) session — separate from Clinic Login.
+ * Reads GET /api/admin/me; no clinic session can satisfy it.
+ */
+export function useAdminAuth() {
+  const router = useRouter();
+  const [state, setState] = useState<AdminAuthState>({ admin: null, loading: true });
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .adminMe()
+      .then((r) => {
+        if (alive) setState({ admin: r.admin, loading: false });
+      })
+      .catch(() => {
+        if (alive) setState({ admin: null, loading: false });
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const adminLogout = useCallback(async () => {
+    try {
+      await api.adminLogout();
+    } catch {
+      /* ignore */
+    }
+    setState({ admin: null, loading: false });
+    router.replace("/admin/login");
+  }, [router]);
+
+  return { ...state, adminLogout };
+}
+
+/** Redirects to /admin/login when there is no developer session. */
+export function useRequireAdmin() {
+  const auth = useAdminAuth();
+  const router = useRouter();
+  useEffect(() => {
+    if (!auth.loading && !auth.admin) router.replace("/admin/login");
+  }, [auth.loading, auth.admin, router]);
   return auth;
 }

@@ -8,8 +8,10 @@ import path from "path";
 import { SESSION_COOKIE_NAME } from "./config";
 import { getDb, getDbMode, initDb } from "./db";
 import { requireAuth, requireClinic } from "./middleware/auth";
+import { adminConfigured, adminEmails } from "./middleware/admin";
 import { requireActiveSubscription } from "./middleware/plan";
 import { adminRouter } from "./routes/admin";
+import { adminAuthRouter } from "./routes/adminAuth";
 import { appointmentsRouter } from "./routes/appointments";
 import { authRouter } from "./routes/auth";
 import { clinicsRouter } from "./routes/clinics";
@@ -72,6 +74,9 @@ function getDbModeSafe(): string {
 
 app.use("/api/auth", authRouter);
 app.use("/api/clinics", requireAuth, requireClinic, clinicsRouter);
+// Developer login first — /login, /logout, /me have no admin session yet.
+// adminRouter (requireAdmin) only handles the rest.
+app.use("/api/admin", adminAuthRouter);
 app.use("/api/admin", adminRouter);
 app.use("/api/patients", requireAuth, requireClinic, requireActiveSubscription, patientsRouter);
 app.use("/api/appointments", requireAuth, requireClinic, requireActiveSubscription, appointmentsRouter);
@@ -105,6 +110,13 @@ const DESKTOP_DOCTOR_PASSWORD = "demo1234";
 async function main(): Promise<void> {
   const db = await initDb();
   const mode = getDbMode();
+  if (adminConfigured()) {
+    console.log(`[admin] developer login enabled for ${adminEmails().length} email(s)`);
+  } else {
+    console.warn(
+      "[admin] ⚠️  Admin login is not configured — set ADMIN_EMAILS and ADMIN_PASSWORD in the backend .env to enable the developer dashboard (/admin/login)."
+    );
+  }
   const desktopDataDir = (process.env.MOVEWELL_DATA_DIR ?? "").trim();
   let { users, patients } = await db.getCounts();
   console.log(`[db] mode=${mode}`);

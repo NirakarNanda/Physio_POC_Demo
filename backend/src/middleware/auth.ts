@@ -3,10 +3,13 @@ import type { UserRole } from "../types";
 
 // Session type augmentation for express-session.
 // The session carries the tenant AND the role: a user belongs to exactly
-// one clinic, as its owner or an assistant.
+// one clinic, as its owner or an assistant. A developer (super-admin)
+// session is separate — `admin` carries no clinicId and can never access
+// clinic routes.
 declare module "express-session" {
   interface SessionData {
     user?: { name: string; email: string; userId: string; clinicId: string; role: UserRole };
+    admin?: { email: string };
   }
 }
 

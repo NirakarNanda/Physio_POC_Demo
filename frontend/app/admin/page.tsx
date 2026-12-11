@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import AppShell from "@/components/AppShell";
+import { useRouter } from "next/navigation";
+import AdminShell from "@/components/AdminShell";
 import { useToast } from "@/components/Toast";
 import { api, formatDate, type AdminClinic, type ClinicOverview, type Patient, type Appointment, type Payment } from "@/lib/api";
 import { fraunces } from "@/lib/fonts";
-import { useRequireAuth } from "@/lib/auth";
+import { useRequireAdmin } from "@/lib/auth";
 
 function StatusPill({ status }: { status: string }) {
   const map: Record<string, string> = {
@@ -372,12 +373,12 @@ function ClinicDetail({ clinic, onChanged }: { clinic: AdminClinic; onChanged: (
 }
 
 export default function AdminPage() {
-  const { user, isAdmin, loading } = useRequireAuth();
+  const { admin, loading } = useRequireAdmin();
+  const router = useRouter();
   const toast = useToast();
   const [clinics, setClinics] = useState<AdminClinic[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [error, setError] = useState("");
-  const [forbidden, setForbidden] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [approvingId, setApprovingId] = useState<string | null>(null);
@@ -385,24 +386,25 @@ export default function AdminPage() {
   const load = useCallback(async () => {
     setLoadingList(true);
     setError("");
-    setForbidden(false);
     try {
       const r = await api.listAdminClinics();
       setClinics(r.clinics);
     } catch (err) {
-      if (err instanceof Error && (err as Error & { status?: number }).status === 403) {
-        setForbidden(true);
-      } else {
-        setError(err instanceof Error ? err.message : "Couldn't load clinics.");
+      const status = (err as Error & { status?: number }).status;
+      if (status === 401) {
+        // Developer session expired mid-page — back to the login form.
+        router.replace("/admin/login");
+        return;
       }
+      setError(err instanceof Error ? err.message : "Couldn't load clinics.");
     } finally {
       setLoadingList(false);
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
-    if (!loading && user) load();
-  }, [loading, user, load]);
+    if (!loading && admin) load();
+  }, [loading, admin, load]);
 
   const pending = clinics.filter((c) => c.planStatus === "pending");
   const active = clinics.filter((c) => c.planStatus === "active");
@@ -439,32 +441,18 @@ export default function AdminPage() {
     }
   };
 
-  if (loading || !user) {
+  if (loading || !admin) {
     return (
-      <AppShell>
+      <AdminShell>
         <div className="flex min-h-[50vh] items-center justify-center">
           <p className="text-sm text-ink/50 dark:text-white/45">Opening developer dashboard…</p>
         </div>
-      </AppShell>
-    );
-  }
-
-  if (!isAdmin || forbidden) {
-    return (
-      <AppShell>
-        <div className="mx-auto max-w-lg py-16 text-center">
-          <p className={`${fraunces.className} text-[2rem] font-light tracking-tight`}>Developer only</p>
-          <p className="mt-3 text-sm leading-relaxed text-ink/55 dark:text-white/50">
-            This area is for Nirakar — the developer who runs MoveWell. Sign in with a developer
-            account to see every clinic, approve registrations and sync the sheet.
-          </p>
-        </div>
-      </AppShell>
+      </AdminShell>
     );
   }
 
   return (
-    <AppShell>
+    <AdminShell>
       <div className="space-y-6">
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-4">
@@ -629,6 +617,6 @@ export default function AdminPage() {
           </>
         )}
       </div>
-    </AppShell>
+    </AdminShell>
   );
 }

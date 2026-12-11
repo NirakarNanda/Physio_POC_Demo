@@ -11,7 +11,8 @@ dotenv.config();
 // patients. Works in BOTH modes (Atlas and offline JSON-file fallback).
 
 const DOCTOR_EMAIL = (process.env.ADMIN_EMAIL ?? "doctor@movewell.physio").trim() || "doctor@movewell.physio";
-const DOCTOR_PASSWORD = (process.env.ADMIN_PASSWORD ?? "demo1234").trim() || "demo1234";
+// Demo clinic password — its own env, NOT ADMIN_PASSWORD (that is the developer login password now). Defaults to demo1234 when unset.
+const DOCTOR_PASSWORD = (process.env.DEMO_DOCTOR_PASSWORD ?? "demo1234").trim() || "demo1234";
 const DOCTOR_NAME = "Dr. Arjun Rao";
 
 // Demo consultation fees (₹) by treatment — used for seeded appointments

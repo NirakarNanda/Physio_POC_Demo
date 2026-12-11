@@ -46,13 +46,6 @@ const NAV = [
 
 const MOBILE_NAV = [...NAV, { label: "Settings", href: "/settings" }];
 
-const ADMIN_ICON = (
-  <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z" />
-    <path d="M9 12l2 2 4-4" />
-  </svg>
-);
-
 // Expandable Settings group for the desktop sidebar: each option deep-links
 // to its section on the settings page, with a staggered unfold animation.
 // Sections are filtered by role — assistants only see Appearance + Security.
@@ -129,7 +122,7 @@ function SettingsNav({ pathname, role }: { pathname: string; role: "owner" | "as
 
 function ShellInner({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { user, isAdmin, loading, logout } = useRequireAuth();
+  const { user, loading, logout } = useRequireAuth();
   const sectionTitle =
     pathname === "/patients"
       ? "Patients"
@@ -207,19 +200,6 @@ function ShellInner({ children }: { children: React.ReactNode }) {
           >
             <SettingsNav pathname={pathname} role={user?.role} />
           </Suspense>
-          {isAdmin && (
-            <Link
-              href="/admin"
-              className={`flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition-colors ${
-                pathname === "/admin"
-                  ? "bg-ink text-ivory dark:bg-mint-300 dark:text-abyss-950"
-                  : "text-ink/60 hover:bg-ink/5 hover:text-ink dark:text-white/55 dark:hover:bg-white/5 dark:hover:text-white"
-              }`}
-            >
-              {ADMIN_ICON}
-              Developer
-            </Link>
-          )}
           <a
             href="/"
             target="_blank"
@@ -286,18 +266,6 @@ function ShellInner({ children }: { children: React.ReactNode }) {
               </Link>
             );
           })}
-          {isAdmin && (
-            <Link
-              href="/admin"
-              className={`rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors ${
-                pathname === "/admin"
-                  ? "bg-ink text-ivory dark:bg-mint-300 dark:text-abyss-950"
-                  : "text-ink/60 hover:bg-ink/5 dark:text-white/55 dark:hover:bg-white/5"
-              }`}
-            >
-              Developer
-            </Link>
-          )}
           <ThemeToggle className="h-8 w-8" />
           <button
             onClick={logout}
