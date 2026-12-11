@@ -1,0 +1,342 @@
+# MoveWell SaaS Plan — multi-clinic physiotherapy subscriptions for India
+
+Date: 2026-12-11 · Status: **plan only — no code written, nothing committed**
+Source repos surveyed (read-only):
+- MoveWell POC — `~/workspace/projects/Physio_POC/` (git `main` @ `7520d4b`, clean)
+- Healing_Here — `~/workspace/repos/Healing_Here/` (git `main`, ahead 3 local commits: `bed92de`, `73aa809`, `1d197ab`)
+
+## Headline findings (read before the detail)
+
+1. **MoveWell is single-tenant everywhere.** There is no `clinicId` in any type, any
+   repo method, or any session. The "clinic" is implied: one doctor, one patient list,
+   one appointment list. Multi-tenancy is a data-model change first, UI second.
+2. **The Healing_Here clone's dashboard is a stub.** `src/app/(app)/dashboard/page.tsx`
+   renders literally `<div>page</div>`. The real dashboard features the user wants ported
+   (PT report, WhatsApp send, Google Sheets sync) do **not** live in this clone — they live
+   in **HealingHere_POC** (`github.com/NirakarNanda/HealingHere_POC`, commits `1befc16`,
+   `a54b23b`, `f3d1557`, `c4bd870`, Dec 2026), which is **not cloned locally**. Step 0 of
+   the port is: `git clone` HealingHere_POC. What the local Healing_Here clone *does*
+   contribute: public appointment booking + email notification, the `clinic.ts`
+   single-source-of-truth pattern, and the Google-reviews shelf.
+3. **MongoDB is the only viable SaaS store.** MoveWell's JSON fallback
+   (`backend/src/db/jsonRepo.ts`, `backend/data/db.json`) is a per-install single-clinic
+   file. It stays for the Electron desktop shell; the hosted SaaS must run MongoDB Atlas
+   with `clinicId`-scoped collections. One shared Atlas cluster, not one DB per clinic.
+4. **The Google Sheet registry should reuse the proven Apps Script pattern** from
+   HealingHere_POC (backend `POST`s a row to an Apps Script `/exec` URL on signup),
+   not the Sheets API — no service-account keys to manage, and Nirakar already owns and
+   operates that exact setup. See §C.
+
+---
+
+## A. MoveWell today — architecture as surveyed
+
+### Stack & layout
+
+| Layer | Tech | Entry / notes |
+|---|---|---|
+| Frontend | Next.js 16 (App Router), React 19, Tailwind v4, GSAP, recharts | `frontend/app/` — `page.tsx` (landing), `login/page.tsx`, `dashboard/page.tsx`, `patients/page.tsx`, `settings/page.tsx` |
+| Backend | Express 4 + TypeScript, `express-session` cookies | `backend/src/index.ts` — mounts `/api/auth`, `/api/patients` (behind `requireAuth`), `/api/appointments` (behind `requireAuth`) |
+| Data | Mongoose **or** JSON-file fallback | `backend/src/db/index.ts` — uses Mongo when `MONGODB_URI` is set and reachable, else silently falls back to `backend/data/db.json` (`jsonRepo.ts`) |
+| Desktop | Electron shell (copied from Dental_POC) | `desktop/` — serves the static-exported frontend from the backend on one origin; fully offline, empty clinic on first launch |
+| Auth transport | Session cookie `movewell.sid`, `httpOnly`, 12 h, `sameSite: lax` | `backend/src/config.ts` (cookie name only), `backend/src/index.ts` (session config) |
+
+### Auth model — `backend/src/routes/auth.ts`, `backend/src/middleware/auth.ts`
+
+- `POST /api/auth/login` — looks up doctor by email (`getDoctorByEmail`), `bcrypt.compare`,
+  stores `{ name, email }` in the session. **No doctor id, no clinic id in the session.**
+- `GET /api/auth/me`, `POST /api/auth/logout`, `POST /api/auth/change-password` (min 8 chars,
+  must differ). **No signup/register endpoint at all.**
+- `requireAuth` (`middleware/auth.ts`) only checks `session.user.email` exists.
+- Frontend: `frontend/lib/api.ts` (`login`, `me`, `logout`, `changePassword`), `frontend/lib/auth.ts`
+  (`useRequireAuth` guard), `frontend/app/login/page.tsx`. Login page has **no "Sign up" link**.
+- Password hashing: `bcrypt` (hash rounds 10) in `auth.ts` / `seed.ts`.
+
+### Data model — `backend/src/types.ts` (the single source of truth for both repos)
+
+```ts
+Doctor     { email, name, passwordHash }                    // no id, no clinicId
+Patient    { id, name, age, phone, email?, treatment, status: active|completed|follow-up,
+             nextVisit, notes, createdAt }                  // no clinicId
+Appointment{ id, patientId, patientName, date: yyyy-mm-dd, time: HH:MM,
+             treatment, fee: ₹, status: scheduled|completed|cancelled, createdAt } // no clinicId
+```
+
+- Repository interface `Db` (`types.ts`) exposes unscoped methods: `getPatients()`,
+  `getAppointments()`, `getDoctorByEmail()`, `upsertDoctor()`, etc. Both implementations
+  (`backend/src/db/mongoRepo.ts` — Mongoose schemas `Doctor`/`Patient`/`Appointment`;
+  `backend/src/db/jsonRepo.ts` — in-memory + `db.json`, shape `FileDbShape`) implement it.
+- **Single-tenant assumptions to remove:** every `find({})` in `mongoRepo.ts`
+  (`getPatients`, `getAppointments`), every array scan in `jsonRepo.ts`, and every route
+  handler in `routes/patients.ts` / `routes/appointments.ts` assumes the whole store
+  belongs to the one logged-in doctor. There is no ownership check on `PUT /:id` /
+  `DELETE /:id` / `PATCH /:id` — any authenticated session can touch any record.
+- Validation: `routes/patients.ts` — fixed `TREATMENTS` set (10 physio treatments,
+  also duplicated in `frontend/lib/api.ts`); `routes/appointments.ts` — date/time regexes,
+  fee default ₹500, `GET /revenue?month=` sums non-cancelled fees.
+
+### Routes / pages and what they do
+
+| Frontend page | Backend used | Features |
+|---|---|---|
+| `app/page.tsx` (landing) | — | Minimalist pastel hero, animated-film illustration (`public/hero-physio-animated.jpg`, Ken Burns drift), practice marquee, 6 practice cards w/ fees, doctor band, CTA |
+| `app/login/page.tsx` | `POST /api/auth/login` | Email + password only; no signup |
+| `app/dashboard/page.tsx` | `todayAppointments`, `listPatients`, `monthRevenue` | 4 stat cards (today's appts, total patients, month revenue ₹, pending follow-ups), today's appointments w/ Complete/Cancel, weekly visits bar chart (recharts), upcoming visits, booking modal (`components/BookAppointmentModal.tsx`) |
+| `app/patients/page.tsx` | `listPatients?search&status`, create/update/delete | Search (name/phone/treatment), status filter, sort, add/edit modal (`components/PatientModal.tsx`), delete, CSV export (`lib/csv.ts`) |
+| `app/settings/page.tsx` | `changePassword` only | 4 sections (`lib/settings-sections.ts`): Booking defaults (default fee), Appearance (theme), Data export (CSV patients + appointments), Security (change password) |
+| `components/AppShell.tsx` | — | Sidebar nav: Dashboard / Patients / Settings; mobile nav; sign-out |
+
+### Settings storage — important gotcha
+
+Clinic settings are **per-browser, not per-clinic**: `frontend/lib/settings.tsx` stores
+`{ defaultFee: 500 }` in `localStorage` under key `movewell-settings`. In SaaS this must
+move server-side onto the Clinic record (see §C), or every doctor's browser will disagree
+about fees.
+
+### Seed data — `backend/src/seed.ts`
+
+- One doctor: `doctor@movewell.physio` / `demo1234`, "Dr. Arjun Rao"
+  (env-overridable via `ADMIN_EMAIL` / `ADMIN_PASSWORD`). Also hard-coded as the desktop
+  first-launch account in `backend/src/index.ts` (`DESKTOP_DOCTOR_*`).
+- 12 demo patients (Indian names, physio notes) + one appointment per patient derived from
+  `nextVisit`; fees by treatment (`FEE_BY_TREATMENT`, ₹500–1000). Idempotent: skips when
+  records already exist.
+- Startup log contract: `[db] mode=...`, `[db] doctors=N patients=N` (`backend/src/index.ts`).
+
+---
+
+## B. HealingHere feature inventory — what exists and where
+
+### B1. In the local Healing_Here clone (`~/workspace/repos/Healing_Here/`)
+
+This is primarily a **public marketing site + public booking**, Next.js 14, Mongoose, JWT.
+
+| Feature | What it does | Files |
+|---|---|---|
+| Public clinic site | Hero, CTA, recovery story, achievements carousel (patient-recovery videos), key services, education, contact form, services w/ prices, Google reviews shelf (57 verbatim reviews, 132 total, 5.0★, Behance-style 3D shelf w/ clinic photo covers + 1 s autoplay), address + hours, footer | `src/app/page.tsx`, `src/components/{hero,CTA-Section,RecoverySection,Acheivement,keyServices,Education,Contact,ServiceSection,Review,Address,Footer,header}.tsx` |
+| Clinic content as code | **Single source of truth** for brand, doctor credentials (BPT, MPT (Orthopedic), Reg-PT00369), phone +91 80932 84536, address, hours, services + prices, achievements, reviews | `src/config/clinic.ts` (`CLINIC`, `SERVICES`, `ACHIEVEMENTS`, `REVIEWS`, `REVIEW_PHOTOS`) |
+| Login | Email + password, zod validation (incl. strong-password regex), JWT signed 1 h, set as cookie `token` (**`httpOnly: false` — weaker than MoveWell's session; do not copy**) | `src/app/login/page.tsx`, `src/app/api/login/route.ts`, `src/model/user.model.ts` (`{email, password}` only, no clinic) |
+| Route guard | Redirects to `/login` when no `token` cookie; redirects logged-in users from `/login` to `/dashboard` | `src/middleware.ts` (matcher: `/`, `/login`, `/dashboard`) |
+| Public appointment booking | Patient submits name/phone/email/date/service/problem/message/policy → saved to Mongo → **email sent to clinic inbox** (`healinghere18@gmail.com`) via nodemailer | `src/app/api/bookAppointment/route.ts`, `src/model/appointment.model.ts`, `src/helper/AppointmentMail.ts`, `src/config/mailer.ts` (env `MAIL_HOST/MAIL_USER/MAIL_PASS`) |
+| Dashboard | **STUB — `<div>page</div>` only. There is no dashboard here.** | `src/app/(app)/dashboard/page.tsx`, `src/app/(app)/layout.tsx`, `src/app/(app)/home/page.tsx` |
+| DB | Mongoose, `connectDB()`; **calls `process.exit(1)` on failure** (no offline fallback) | `src/database/dbConfig.ts` |
+| Reviews data | 57 written Google reviews verbatim + counts, loaded in `clinic.ts` | `src/config/clinic.ts`, `src/helper/review.ts` |
+
+**Do NOT port from this clone:** the JWT login (MoveWell's `httpOnly` session cookie is
+strictly better), the 1-hour token, the hard-coded clinic inbox, the stub dashboard.
+
+### B2. In HealingHere_POC — NOT in the local clone (clone first; see §E step 0)
+
+Per project memory (Dec 2026 work, pushed to `NirakarNanda/HealingHere_POC` main), the
+real dashboard features live here. File names below are from that work; verify against the
+clone in step 0 — do not assume them blindly.
+
+| Feature | What it does | Source (HealingHere_POC) |
+|---|---|---|
+| PT report — data model | Per-patient report fields: height, weight, observation, advice, electrotherapy list, exercise-therapy list, pain score, duration, reps; treatment catalogue (Electrotherapy: IFT, TENS, Ultrasound, IR, Traction cervical/lumbar, Laser, MS muscle stimulator, VMS, Micro, Ultra Raiz, Russian current, Diadynamic; Exercise: resisted, muscle strengthening, MET, PNF, flexibility/stretching, balance/neuromuscular) | `PtReportFields` shared editor (in Add/Edit Patient form + report dialog); Sheet columns `height, weight, observation, advice, electrotherapy, exerciseTherapy` |
+| PT report — render/print | One-page A4 printable report w/ clinic header (doctor credentials, reg no., address, phone) + Google review link; print CSS fix (was 4 sheets — app layout height leaked into print); verified 1 page via headless Chromium print-to-PDF and jsPDF for typical/maximal/extreme reports | Report dialog component + print CSS + jsPDF one-page PDF download |
+| PT report — WhatsApp send | **Free "Save & Send" flow:** validates registered phone, builds `wa.me/<number>?text=<summary>`, opens it; one-page PDF download alongside. Deliberately NOT WhatsApp Business API (explored: Meta Cloud API / BSP, India utility ≈ ₹0.115/msg + GST, BSP ₹1,500–3,000/mo — user chose free wa.me) | Report dialog "Save & Send on WhatsApp" |
+| PT report — suggestion chips | Quick-pick chips for problem cases, observation, advice, instructions, custom exercise names; toggle / no-duplicate / exclusive pain-score, duration, reps | Report editor components |
+| Google Sheets two-way sync | Frontend keeps local patient store w/ sync states `PENDING / SYNCED / FAILED / SYNCING`; push-then-pull on login, Manual Sync Now, Retry; deletions propagate; failed sheet cleanup stays in retry queue and backend sheet errors surface in UI | Frontend sync layer + backend sheet endpoint |
+| Sheets — Apps Script | `Code.gs` web app: `HEADERS` array, patient upsert, DOB→age backfill (`backfillAge_`, `maybeBackfillAgeOnce_`, idempotent, script properties flag); backend calls its `/exec` URL via env `APPS_SCRIPT_URL` | `google-apps-script/Code.gs` (note: repo copy still has placeholder `SPREADSHEET_ID` — the live deployment holds the real one; redeploy as a **new version of the existing deployment**, never a new `/exec` URL) |
+| Deployment note | Frontend auto-deploys from GitHub (Vercel Git-linked); backend is **not** Git-linked — manual Vercel deploy per release; backend `/api/health` + MongoDB check | — |
+
+---
+
+## C. Multi-tenancy design
+
+### C1. Data model — add `Clinic`, scope everything by `clinicId`
+
+New types in `backend/src/types.ts` (extend, don't rewrite):
+
+```ts
+Clinic {
+  id: string;
+  name: string;                 // clinic display name
+  doctorName: string;           // owner doctor
+  email: string;                // owner login email (unique)
+  phone: string;                // +91 validated, also the WhatsApp number
+  city: string; state?: string; address?: string;
+  registrationNo?: string;      // e.g. PT council reg, optional
+  plan: "trial" | "basic" | "pro";
+  planStatus: "active" | "past_due" | "cancelled";
+  trialEndsAt: string;          // ISO; 7 days from signup (decided 2026-12-11)
+  subscriptionEndsAt?: string;  // set when Nirakar activates a paid plan
+  createdAt: string;
+  sheetRowId?: string;          // row in Nirakar's registry sheet (audit link)
+  isDemo?: boolean;             // the seeded demo clinic
+}
+Doctor { ..., clinicId: string }            // a doctor belongs to exactly one clinic (v1)
+Patient { ..., clinicId: string }
+Appointment { ..., clinicId: string }
+```
+
+- **Session carries the tenant:** `req.session.user = { name, email, doctorId, clinicId }`
+  (`backend/src/middleware/auth.ts` — extend `SessionData`; `routes/auth.ts` login).
+- **Repo layer enforces tenancy:** every `Db` method takes `clinicId`
+  (`getPatients(clinicId)`, `getAppointments(clinicId)`, `getPatientById(clinicId, id)`,
+  `createPatient(clinicId, input)` …). In `mongoRepo.ts`: add `clinicId` to all three
+  schemas + compound indexes `{ clinicId: 1, id: 1 }` (patients/appointments),
+  `{ clinicId: 1, email: 1 }` (doctors); replace `find({})` with `find({ clinicId })`.
+  In `jsonRepo.ts`: same filter on the in-memory arrays — but see C4: JSON stays
+  desktop-only.
+- **Routes never trust the client for tenancy:** `clinicId` comes only from the session.
+  Any `/:id` lookup must be `findOne({ clinicId, id })` — this closes the current
+  cross-record hole (§A). Add a `requireClinic` guard after `requireAuth` in
+  `backend/src/index.ts` (or fold the check into `requireAuth`).
+- **Per-clinic settings move server-side:** `defaultFee`, treatment price list, working
+  hours, clinic branding (name, phone, address, doctor credentials, Google review link)
+  become fields on `Clinic` (replacing `frontend/lib/settings.tsx` localStorage and the
+  Healing_Here `src/config/clinic.ts` hard-coded pattern). Settings page
+  (`frontend/app/settings/page.tsx`) gets a new "Clinic profile" section backed by
+  `GET/PATCH /api/clinics/me`.
+- **Per-clinic treatment catalogue:** the fixed 10-treatment set in
+  `routes/patients.ts` (`TREATMENTS`) and `frontend/lib/api.ts` becomes the *default*
+  catalogue; each clinic can edit its own list + fees (stored on `Clinic.treatments[]`).
+  The PT report's electrotherapy/exercise lists (§B2) are per-clinic editable the same way.
+
+### C2. Signup flow (new)
+
+1. **Landing CTA** — `frontend/app/page.tsx`: add "Register your clinic" beside
+   "Doctor Login" → new `frontend/app/signup/page.tsx`.
+2. **Signup form** — clinic name, owner doctor name, email, phone (+91), city,
+   password (≥ 8 chars, reuse the change-password rule from `routes/auth.ts`).
+   Client validation mirrors Healing_Here's zod approach (`src/app/login/page.tsx`)
+   but keep MoveWell's stack (no new form lib needed — plain controlled inputs like
+   the login page).
+3. **`POST /api/auth/signup`** (new, `backend/src/routes/auth.ts`):
+   - Validate; reject duplicate email (`409` — check across all clinics, email is
+     globally unique).
+   - `bcrypt.hash(password, 10)`; create `Clinic` (`plan: "trial"`,
+     `trialEndsAt: now + 7d`) + `Doctor` (`clinicId`, owner) in one step; on Mongo
+     failure roll back the clinic (or use a transaction — single Atlas cluster, so a
+     session transaction is available; v1 may do ordered creates + compensating delete).
+   - **Write the registry row** (see C3) — fire-and-forget with failure logged, never
+     blocking signup (a failed sheet write must not fail a paying-customer signup;
+     surface it in an admin retry view).
+   - Auto-login: set the session (`{ clinicId, ... }`) and return `{ ok, user, clinic }`.
+4. **Login stays as-is** (`POST /api/auth/login`) but session now includes `clinicId`;
+   `GET /api/auth/me` returns the clinic summary too (plan, trial days left) so the
+   frontend can show trial status and gate features.
+5. **Demo clinic:** keep the seeded demo doctor/patients as a separate clinic
+   (`isDemo: true`, `doctor@movewell.physio` / `demo1234`) so the public demo still works
+   and never mixes with real clinics' data. `seed.ts` gains a `--demo` path that creates
+   the demo clinic + its 12 patients + appointments with `clinicId` set.
+
+### C3. Google Sheet registry — recommended wiring
+
+**Recommendation: Apps Script web app, write-on-signup (same pattern as HealingHere_POC).
+Do not use the Sheets API.**
+
+| Option | How it works | Verdict |
+|---|---|---|
+| **A. Apps Script `/exec` (recommended)** | Signup handler `POST`s `{ clinicName, doctorName, email, phone, city, plan, createdAt, status: "pending" }` to the Apps Script URL (env `APPS_SCRIPT_URL`); `Code.gs` appends a row to Nirakar's sheet. A `GET` on the same script returns rows for an admin view. | **Use this.** Already proven in HealingHere_POC (two-way patient sync + DOB→age backfill on the same mechanism); no service-account keys, no OAuth dance, Nirakar already publishes/owns these deployments; sheet stays human-editable. |
+| B. Sheets API + service account | Backend uses `googleapis` with a JSON key to append/read rows. | More moving parts (key storage/rotation, sharing the sheet with the service account, quota handling) for zero user-visible benefit. Reject for v1. |
+| C. Sheet as the *live* source of truth (app reads approval from sheet on every login) | Login checks sheet status before allowing access. | Reject: couples login latency/availability to Sheets + Apps Script; approval is a human step that belongs in the app's admin view with the sheet as the audit mirror. |
+
+- **Sheet columns (proposed):** `clinicId | clinicName | doctorName | email | phone | city |
+  plan | trialEndsAt | status (pending/active/past_due/cancelled) | createdAt | notes`.
+  Status is maintained by Nirakar in the sheet; a small admin sync (`GET /api/admin/registry-sync`,
+  Nirakar-only, reads the Apps Script `GET` and updates `Clinic.planStatus`) mirrors it back
+  into the app. This keeps the sheet as the registry of record without making login depend on it.
+- **New files:** `backend/src/lib/sheets.ts` (Apps Script client: `appendClinicRow`,
+  `fetchRegistryRows`, timeout + failure logging), `google-apps-script/Code.gs` (new,
+  copied/adapted from HealingHere_POC's `Code.gs` — `HEADERS`, `doPost` append, `doGet` list),
+  `backend/src/routes/admin.ts` (registry sync + clinic list; protected by an `ADMIN_EMAIL`
+  env allow-list, not by a new role system).
+- **Failure handling:** sheet write is best-effort; on failure log + store
+  `clinic.sheetRowId = null` and queue a retry (reuse the `PENDING/FAILED` retry-queue
+  idea from HealingHere_POC's sync layer, §B2). Signup never fails because Sheets did.
+
+### C4. What runs where
+
+- **Hosted SaaS (web):** MongoDB Atlas only. `backend/src/db/index.ts` — add an env
+  `REQUIRE_MONGO=true` for the SaaS deployment so a missing/unreachable Atlas fails
+  loudly at boot instead of silently falling back to a local JSON file (the silent
+  fallback is a demo convenience that would hide a production outage and split data).
+- **Electron desktop:** unchanged single-clinic offline mode on the JSON store; it now
+  creates *one* clinic record (`isDemo`-style local clinic) instead of a bare doctor.
+  Desktop and SaaS do not sync in v1 — say so explicitly to users.
+- **Frontend:** one deployment serves all clinics (no per-clinic subdomains in v1;
+  tenancy is session-based). Per-clinic branding (clinic name in `AppShell`, logo,
+  colors) comes from `GET /api/clinics/me` — no hard-coded "MoveWell Physiotherapy
+  Studio" strings in the app shell after this change.
+
+---
+
+## D. Subscription model (data + gates; no payment collection in v1)
+
+### Tiers — DECIDED 2026-12-11 (user): Trial 7 days free, then one paid plan only: Basic ₹399/mo. No Pro tier in v1.
+
+| Tier | Price | Limits / features |
+|---|---|---|
+| **Trial** | ₹0, 7 days, full features | 1 doctor, up to 50 patients; PT reports + WhatsApp + Sheets sync included so clinics feel the value; expires to read-only + upgrade prompt |
+| **Basic** | ₹399 / month | 1 doctor, up to 200 patients; patients, appointments, dashboard, CSV export, email booking notifications, PT report + WhatsApp send, Google Sheets sync, public booking page + email notifications, clinic branding |
+
+### Where it lives
+
+- **Data:** `Clinic.plan`, `Clinic.planStatus`, `Clinic.trialEndsAt`,
+  `Clinic.subscriptionEndsAt` (§C1). Patient-count limit enforced by a count query in
+  `POST /api/patients` (`402 Payment Required` + upgrade message when over the cap —
+  use 402 so the frontend can distinguish it from a 400).
+   **UPDATE 2026-12-11:** with only Trial + Basic, there are no feature gates between
+   paid tiers — every feature is in Basic. The only gate is trial/plan expiry → read-only.
+- **Gates — backend:** `backend/src/middleware/plan.ts` (new):
+  `requireActiveSubscription` on all `/api/patients` + `/api/appointments` routes —
+  expired trial / `past_due` → read-only mode (GETs allowed, writes 402).
+  Plan→feature map in one place: `backend/src/lib/plans.ts`
+  (`{ trial: [...all], basic: [...], pro: [...] }`).
+- **Gates — frontend:** `GET /api/auth/me` returns `{ clinic: { plan, trialEndsAt } }`;
+  `frontend/lib/api.ts` gains `me()` clinic data; gated UI (PT report button, WhatsApp
+  send, Sheets sync, "Upgrade" banner) hidden/disabled by plan with an upgrade prompt
+  linking to a pricing section on the landing page (`frontend/app/page.tsx` — new
+  "Pricing" section, static in v1).
+- **Payment (v1 — manual):** no payment gateway. Clinic pays Nirakar by UPI/bank;
+  Nirakar flips `plan`/`subscriptionEndsAt` in the registry sheet (or the admin view,
+  §C3) and the sync mirrors it into the app. **Razorpay / UPI-autopay is explicitly
+  Phase 2** — do not build it now; the data model already carries the fields it will need.
+- **Trial expiry UX:** 3 days before expiry show a banner; on expiry the dashboard
+  becomes read-only with an "Upgrade to continue" card (data is never deleted).
+
+---
+
+## E. Porting plan — ordered, source → destination
+
+**Step 0 — fetch the real source (prerequisite for steps 4–6).**
+`git clone https://github.com/NirakarNanda/HealingHere_POC.git ~/workspace/repos/HealingHere_POC`
+and verify the PT-report + sync files exist (names in §B2 are from memory — confirm on disk
+before estimating step 4–6). The local Healing_Here clone contributes steps 7–8 only.
+
+| # | Work | Source | Destination / change |
+|---|---|---|---|
+| 1 | **Multi-tenancy core** | — | `backend/src/types.ts` (+`Clinic`, `+clinicId` everywhere); `backend/src/db/mongoRepo.ts` + `jsonRepo.ts` (scoped queries, indexes); `backend/src/middleware/auth.ts` (session carries `clinicId`); `backend/src/routes/{patients,appointments}.ts` (tenant from session only); `backend/src/index.ts` (mount `requireClinic`) |
+| 2 | **Signup + clinic model** | MoveWell `routes/auth.ts`, `seed.ts`; Healing_Here `src/app/login/page.tsx` (zod pattern) | New `POST /api/auth/signup` (`routes/auth.ts`); new `frontend/app/signup/page.tsx` + landing CTA (`app/page.tsx`); `seed.ts` demo-clinic path; `GET/PATCH /api/clinics/me` (new `routes/clinics.ts`) + "Clinic profile" settings section (`app/settings/page.tsx`, `lib/settings-sections.ts`) |
+| 3 | **Sheet registry** | HealingHere_POC `google-apps-script/Code.gs` + `APPS_SCRIPT_URL` pattern | New `backend/src/lib/sheets.ts`, new `google-apps-script/Code.gs`, new `backend/src/routes/admin.ts` (Nirakar-only sync/list); signup calls `appendClinicRow` best-effort |
+| 4 | **PT report** | HealingHere_POC PtReportFields editor + report dialog + print CSS + jsPDF | New `frontend/components/PtReportDialog.tsx` + `PtReportFields.tsx`; `Patient` type gains report fields (`types.ts`, both repos, Sheet columns per §B2); report button on `app/patients/page.tsx` row + dashboard; new `GET /api/patients/:id/report` (scoped); add `jspdf` to `frontend/package.json`; per-clinic treatment lists (§C1) |
+| 5 | **WhatsApp send** | HealingHere_POC wa.me Save & Send flow | Inside `PtReportDialog.tsx`: phone validation (Indian 10-digit → `91…`), `wa.me/<phone>?text=<summary>` popup-safe open, PDF download alongside; **no** WhatsApp Business API in v1 (§B2 — cost decision already made) |
+| 6 | **Google Sheets patient sync** | HealingHere_POC sync layer + `Code.gs` | New `frontend/lib/sync.ts` (PENDING/SYNCED/FAILED states, Sync Now, Retry) + `backend/src/routes/sync.ts`; extend `google-apps-script/Code.gs` with patient upsert + `HEADERS` incl. report columns; **patients only in v1**, appointments sync is Phase 2 |
+| 7 | **Public booking + email** | Healing_Here `src/app/api/bookAppointment/route.ts`, `src/helper/AppointmentMail.ts`, `src/config/mailer.ts`, `src/model/appointment.model.ts` | New public route `POST /api/public/book` (no auth; per-clinic via `?clinic=<id>` or clinic slug, rate-limited); new `backend/src/lib/mailer.ts` (nodemailer, env `MAIL_HOST/USER/PASS`); booking lands as `scheduled` appointment + email to the clinic's own email (not a hard-coded inbox); public booking form on the landing page (or per-clinic page) |
+| 8 | **Clinic branding / content** | Healing_Here `src/config/clinic.ts` pattern | Replace hard-coded clinic strings with `Clinic` fields (§C1); `AppShell` shows clinic name; landing "doctor band" becomes per-clinic when viewed on a clinic page |
+| 9 | **Defer to Phase 2 (do not port now)** | Healing_Here reviews shelf, achievements videos, public site sections | Per-clinic public profile pages w/ Google reviews + achievements; multi-doctor invites; Razorpay; appointment sync; per-clinic subdomains |
+
+### Verification after each step (same bar as the POC)
+`backend: npm run typecheck`, `frontend: npx tsc --noEmit && npm run build`, then a
+headless smoke pass: signup → login → create patient → book → complete → revenue,
+as a second clinic, proving no cross-clinic leakage (create in clinic A, assert invisible
+to clinic B). The PT report keeps its 1-page-A4 check (headless print-to-PDF).
+
+---
+
+## F. Open questions for the user (3)
+
+1. **Sheet registry — is write-on-signup via Apps Script the right wiring, or should
+   the sheet also gate access?** Recommended: signup appends a row (status "pending"),
+   clinics start their 14-day trial immediately, and you approve/upgrade from the sheet
+   (mirrored into the app). Alternative: no clinic can log in until you mark them
+   "active" in the sheet. Which do you want?
+2. **Should the demo doctor and demo patients stay?** The seeded demo clinic
+   (`doctor@movewell.physio` / `demo1234`, 12 demo patients) would remain as a public
+   demo alongside real clinics. Keep it as-is, or remove the demo login once real
+   signups open?
+3. **DECIDED 2026-12-11: Trial 7 days free, Basic ₹399/mo only — no Pro tier in v1.**
+   Payment stays manual (UPI to you, you flip the plan); Razorpay is Phase 2.**
