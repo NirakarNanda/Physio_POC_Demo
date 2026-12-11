@@ -77,6 +77,25 @@
 
 html {
   scroll-behavior: smooth;
+  /* Tells the browser the page is light/dark so NATIVE controls (select
+     dropdowns, date pickers, scrollbars) render in the matching theme.
+     Without this, a dark-mode select popup renders on a white background
+     while its options inherit light text — white-on-white, unreadable. */
+  color-scheme: light;
+}
+html.dark {
+  color-scheme: dark;
+}
+
+/* Belt-and-braces for select popups: explicit option colours per theme,
+   for browsers that honour option styling over (or alongside) color-scheme. */
+select option {
+  color: #0f2724;
+  background: #ffffff;
+}
+.dark select option {
+  color: #e6f7f5;
+  background: #093936;
 }
 
 body {
