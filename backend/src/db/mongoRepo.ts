@@ -52,7 +52,7 @@ const clinicSchema = new Schema<Clinic>(
   {
     id: { type: String, required: true, unique: true },
     name: { type: String, required: true },
-    slug: { type: String, sparse: true, lowercase: true, trim: true },
+    slug: { type: String, lowercase: true, trim: true },
     doctorName: { type: String, required: true },
     email: { type: String, required: true, unique: true, lowercase: true, trim: true },
     phone: { type: String, required: true },

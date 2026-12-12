@@ -7,7 +7,7 @@
 // Rate-limited per IP so the open endpoint can't be spammed.
 
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { getDb } from "../db";
 import { isMailConfigured, sendBookingEmail } from "../lib/mailer";
 import { storePhone } from "../lib/phones";
