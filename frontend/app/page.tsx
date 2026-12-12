@@ -1,13 +1,10 @@
 "use client";
 
-import { useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { fraunces } from "@/lib/fonts";
+import { fraunces, instrumentSerif } from "@/lib/fonts";
 import BookVisitSection from "@/components/BookVisitSection";
-import Logo from "@/components/Logo";
 import ThemeToggle from "@/components/theme/ThemeToggle";
-import { gsap, useGSAP } from "@/lib/gsap";
 
 const INK = "text-[#23403d] dark:text-[#edf7f5]";
 const SUB = "text-[#23403d]/65 dark:text-white/60";
@@ -61,191 +58,120 @@ const MARQUEE = [
 ];
 
 /**
- * MoveWell landing — minimalist pastel.
- * Soft colours, generous whitespace, and one calm animated figure
- * performing a guided shoulder-mobility exercise.
+ * MoveWell landing — cinematic hero, pastel below the fold.
+ * Fullscreen looping video, glassmorphic nav, Instrument Serif headline
+ * (Velorah-style), then the practices / booking / doctor sections.
  */
 export default function LandingPage() {
-  const rootRef = useRef<HTMLDivElement>(null);
-
-  useGSAP(
-    () => {
-      const reduced = window.matchMedia(
-        "(prefers-reduced-motion: reduce)",
-      ).matches;
-      if (reduced) {
-        gsap.set(".hl-inner", { yPercent: 0 });
-        gsap.set("[data-fade]", { opacity: 1, y: 0 });
-        return;
-      }
-      gsap.fromTo(
-        ".hl-inner",
-        { yPercent: 118 },
-        {
-          yPercent: 0,
-          duration: 1.2,
-          stagger: 0.12,
-          ease: "power4.out",
-          delay: 0.15,
-        },
-      );
-      gsap.fromTo(
-        "[data-fade]",
-        { opacity: 0, y: 18 },
-        {
-          opacity: 1,
-          y: 0,
-          duration: 0.9,
-          stagger: 0.08,
-          ease: "power3.out",
-          delay: 0.55,
-        },
-      );
-      // Slow Ken Burns drift on the hero illustration — the image breathes.
-      gsap.to("[data-hero-drift]", {
-        scale: 1.07,
-        duration: 14,
-        yoyo: true,
-        repeat: -1,
-        ease: "sine.inOut",
-      });
-    },
-    { scope: rootRef },
-  );
-
   return (
-    <div
-      ref={rootRef}
-      className="relative bg-[#fbf9f5] text-[#23403d] dark:bg-abyss-950 dark:text-[#edf7f5]"
-    >
-      {/* ── header ── */}
-      <header
-        data-fade
-        className="relative z-20 border-b border-[#23403d]/10 dark:border-white/10"
-      >
-        <div className="mx-auto flex w-full max-w-6xl items-center justify-between px-6 py-4">
-          <Link href="/" className="flex items-center gap-3" aria-label="MoveWell home">
-            <Logo size={34} />
-            <span className="leading-none">
-              <span className={`${fraunces.className} block text-[22px] font-medium tracking-tight`}>
-                MoveWell
-              </span>
-              <span className="mt-1 block text-[10px] font-semibold uppercase tracking-[0.3em] text-[#23403d]/55 dark:text-white/50">
-                Physiotherapy Studio
-              </span>
-            </span>
+    <div className="relative bg-[#fbf9f5] text-[#23403d] dark:bg-abyss-950 dark:text-[#edf7f5]">
+      {/* ── cinematic hero ── */}
+      <section className="cinema-hero relative flex min-h-screen flex-col overflow-hidden bg-background text-foreground">
+        <video
+          autoPlay
+          loop
+          muted
+          playsInline
+          poster="/cinema-hero-poster.jpg"
+          className="absolute inset-0 z-0 h-full w-full object-cover"
+          aria-hidden="true"
+        >
+          <source
+            src="https://d8j0ntlcm91z4.cloudfront.net/user_38xzZboKViGWJOttwIXH07lWA1P/hf_20260314_131748_f2ca2a28-fed7-44c8-b9a9-bd9acdd5ec31.mp4"
+            type="video/mp4"
+          />
+        </video>
+
+        {/* glassmorphic navigation */}
+        <nav className="relative z-10 mx-auto flex w-full max-w-7xl items-center justify-between px-8 py-6">
+          <Link
+            href="/"
+            aria-label="MoveWell home"
+            className={`${instrumentSerif.className} text-3xl tracking-tight text-foreground`}
+          >
+            MoveWell<sup className="text-xs">®</sup>
           </Link>
-          <div className="flex items-center gap-6">
+          <div className="hidden items-center gap-8 md:flex">
+            <Link href="/" className="text-sm text-foreground">
+              Home
+            </Link>
+            <a
+              href="#practices"
+              className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              Practices
+            </a>
+            <a
+              href="#about"
+              className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              About
+            </a>
+            <a
+              href="#book"
+              className="text-sm text-muted-foreground transition-colors hover:text-foreground"
+            >
+              Book a Visit
+            </a>
             <Link
               href="/login"
-              className="hidden text-sm font-medium text-[#23403d]/70 underline-offset-4 transition-colors hover:text-[#23403d] hover:underline sm:block dark:text-white/70 dark:hover:text-white"
+              className="text-sm text-muted-foreground transition-colors hover:text-foreground"
             >
               Clinic Login
             </Link>
+          </div>
+          <div className="flex items-center gap-4">
+            <ThemeToggle />
             <Link
               href="/signup"
-              className="hidden rounded-full bg-[#23403d] px-5 py-2.5 text-sm font-semibold text-[#fbf9f5] shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lift sm:block dark:bg-mint-300 dark:text-abyss-950"
+              className="liquid-glass rounded-full px-6 py-2.5 text-sm text-foreground transition-transform hover:scale-[1.03]"
             >
-              Register your clinic
+              Begin Journey
             </Link>
-            <ThemeToggle />
+          </div>
+        </nav>
+
+        {/* hero copy */}
+        <div className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 pb-40 pt-32 text-center">
+          <h1
+            className={`${instrumentSerif.className} animate-fade-rise max-w-7xl text-5xl font-normal leading-[0.95] tracking-[-2.46px] sm:text-7xl md:text-8xl`}
+          >
+            Where{" "}
+            <em className="not-italic text-muted-foreground">movement</em>{" "}
+            rises{" "}
+            <em className="not-italic text-muted-foreground">
+              through the silence.
+            </em>
+          </h1>
+          <p className="animate-fade-rise-delay mt-8 max-w-2xl text-base leading-relaxed text-muted-foreground sm:text-lg">
+            Personalised physiotherapy for pain, injury and recovery. Amid
+            the chaos of pain, we build calm spaces for sharp focus and
+            steady healing.
+          </p>
+          <Link
+            href="/signup"
+            className="liquid-glass animate-fade-rise-delay-2 mt-12 cursor-pointer rounded-full px-14 py-5 text-base text-foreground transition-transform hover:scale-[1.03]"
+          >
+            Begin Journey
+          </Link>
+          <div className="animate-fade-rise-delay-2 mt-14 flex flex-wrap justify-center gap-x-10 gap-y-2 text-[11px] font-medium uppercase tracking-[0.24em] text-muted-foreground">
+            <span>
+              <strong className="font-semibold text-foreground">2.5K+</strong>{" "}
+              recoveries
+            </span>
+            <span>
+              <strong className="font-semibold text-foreground">12K+</strong>{" "}
+              sessions
+            </span>
+            <span>
+              <strong className="font-semibold text-foreground">4.9</strong>{" "}
+              patient rating
+            </span>
           </div>
         </div>
-      </header>
+      </section>
 
-      {/* ── hero ── */}
       <main className="mx-auto w-full max-w-6xl px-6">
-        <section className="grid items-center gap-10 py-16 sm:py-20 lg:grid-cols-2 lg:gap-6 lg:py-10">
-          <div>
-            <p
-              data-fade
-              className="text-[11px] font-semibold uppercase tracking-[0.3em] text-[#23403d]/50 dark:text-white/45"
-            >
-              MoveWell Physiotherapy Studio
-            </p>
-            <h1
-              className={`${fraunces.className} mt-6 text-[clamp(3.2rem,7vw,5.25rem)] font-light leading-[1.05] tracking-[-0.015em]`}
-            >
-              <span className="block overflow-hidden pb-1">
-                <span className="hl-inner block">Move well,</span>
-              </span>
-              <span className="block overflow-hidden pb-3">
-                <span className="hl-inner block italic">live fully.</span>
-              </span>
-            </h1>
-            <p data-fade className={`mt-6 max-w-md text-[16px] leading-relaxed ${SUB}`}>
-              Personalised physiotherapy for pain, injury and recovery —
-              hands-on care, clear plans, lasting results.
-            </p>
-            <div data-fade className="mt-9 flex flex-wrap items-center gap-5">
-              <Link
-                href="/login"
-                className="group inline-flex items-center gap-3 rounded-full bg-[#23403d] py-4 pl-9 pr-7 text-[15px] font-semibold tracking-wide text-[#fbf9f5] shadow-soft transition-all duration-300 hover:-translate-y-0.5 hover:shadow-lift dark:bg-mint-300 dark:text-abyss-950"
-              >
-                Clinic Login
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="transition-transform duration-300 group-hover:translate-x-1">
-                  <path d="M5 12h14M13 6l6 6-6 6" />
-                </svg>
-              </Link>
-              <Link
-                href="/signup"
-                className="text-sm font-semibold text-[#23403d]/70 underline decoration-[#23403d]/25 underline-offset-8 transition-colors hover:text-[#23403d] hover:decoration-[#23403d]/60 dark:text-white/60 dark:decoration-white/25 dark:hover:text-white"
-              >
-                Register your clinic
-              </Link>
-              <a
-                href="#book"
-                className="text-sm font-semibold text-[#23403d]/70 underline decoration-[#23403d]/25 underline-offset-8 transition-colors hover:text-[#23403d] hover:decoration-[#23403d]/60 dark:text-white/60 dark:decoration-white/25 dark:hover:text-white"
-              >
-                Book a visit
-              </a>
-              <a
-                href="#practices"
-                className="text-sm font-semibold text-[#23403d]/70 underline decoration-[#23403d]/25 underline-offset-8 transition-colors hover:text-[#23403d] hover:decoration-[#23403d]/60 dark:text-white/60 dark:decoration-white/25 dark:hover:text-white"
-              >
-                Explore practices
-              </a>
-            </div>
-            <div data-fade className={`mt-10 flex flex-wrap gap-x-8 gap-y-2 text-[13px] font-medium ${SUB}`}>
-              <span><strong className={`font-semibold ${INK}`}>2.5K+</strong> recoveries</span>
-              <span><strong className={`font-semibold ${INK}`}>12K+</strong> sessions</span>
-              <span><strong className={`font-semibold ${INK}`}>4.9</strong> patient rating</span>
-            </div>
-          </div>
-          <div data-fade className="relative">
-            {/* pastel glow behind the card */}
-            <div aria-hidden="true" className="absolute -inset-6 rounded-[2.5rem] bg-gradient-to-br from-[#ffd9c2]/60 via-[#e6e1f7]/50 to-[#ddebf7]/60 blur-2xl dark:from-[#7a4a2e]/30 dark:via-[#4a3f6e]/25 dark:to-[#2c4a63]/30" />
-            <div className="relative overflow-hidden rounded-[2rem] border border-[#23403d]/10 shadow-lift dark:border-white/10">
-              <div data-hero-drift className="relative aspect-[4/5] w-full">
-                <Image
-                  src="/hero-physio-animated.jpg"
-                  alt="Physiotherapist guiding a patient through a shoulder exercise"
-                  fill
-                  sizes="(max-width: 1024px) 100vw, 520px"
-                  className="object-cover"
-                  priority
-                />
-              </div>
-              {/* floating chips */}
-              <div className="absolute left-5 top-5 animate-float-soft">
-                <div className="flex items-center gap-2 rounded-full border border-white/40 bg-white/70 px-4 py-2 shadow-soft backdrop-blur dark:border-white/10 dark:bg-abyss-950/60">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-[#e8a87c]" />
-                  <p className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.18em] text-[#23403d]/75 dark:text-white/70">
-                    Guided shoulder rehab
-                  </p>
-                </div>
-              </div>
-              <div className="absolute bottom-5 right-5 animate-float-soft-2">
-                <div className="flex items-center gap-2 rounded-full border border-white/40 bg-white/70 px-4 py-2 shadow-soft backdrop-blur dark:border-white/10 dark:bg-abyss-950/60">
-                  <p className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.18em] text-[#23403d]/75 dark:text-white/70">
-                    4.9 ★ patient rating
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
         {/* ── marquee ── */}
         <div className="overflow-hidden border-y border-[#23403d]/10 py-5 dark:border-white/10" aria-hidden="true">
           <div className="animate-marquee-x flex w-max items-center gap-10">
@@ -261,7 +187,7 @@ export default function LandingPage() {
         </div>
 
         {/* ── practices ── */}
-        <section id="practices" className="py-20 sm:py-24">
+        <section id="practices" className="scroll-mt-20 py-20 sm:py-24">
           <p className="text-[11px] font-semibold uppercase tracking-[0.3em] text-[#23403d]/50 dark:text-white/45">
             What we treat
           </p>
@@ -292,7 +218,7 @@ export default function LandingPage() {
         <BookVisitSection />
 
         {/* ── doctor ── */}
-        <section className="border-t border-[#23403d]/10 py-16 dark:border-white/10">
+        <section id="about" className="scroll-mt-20 border-t border-[#23403d]/10 py-16 dark:border-white/10">
           <div className="flex flex-col items-start gap-8 sm:flex-row sm:items-center">
             <div className="relative h-28 w-28 shrink-0 overflow-hidden rounded-full border border-[#23403d]/10 shadow-soft dark:border-white/15">
               <Image
