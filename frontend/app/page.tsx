@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { fraunces, instrumentSerif } from "@/lib/fonts";
@@ -63,15 +64,56 @@ const MARQUEE = [
  * (Velorah-style), then the practices / booking / doctor sections.
  */
 export default function LandingPage() {
+  const heroVideoRef = useRef<HTMLVideoElement>(null);
+
+  // The rest of the app honours prefers-reduced-motion; the hero loop
+  // should too. It also stays on its poster under data-saver (no 1.3 MB
+  // download) and pauses while scrolled out of view or the tab is hidden.
+  useEffect(() => {
+    const video = heroVideoRef.current;
+    if (!video) return;
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    const saveData = (
+      navigator as Navigator & { connection?: { saveData?: boolean } }
+    ).connection?.saveData;
+    if (reduced || saveData) return; // poster frame only
+
+    let heroVisible = true;
+    const syncPlayback = () => {
+      if (heroVisible && !document.hidden) {
+        void video.play().catch(() => {});
+      } else {
+        video.pause();
+      }
+    };
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        heroVisible = entry.isIntersecting;
+        syncPlayback();
+      },
+      { threshold: 0.1 },
+    );
+    observer.observe(video);
+    document.addEventListener("visibilitychange", syncPlayback);
+    syncPlayback();
+    return () => {
+      observer.disconnect();
+      document.removeEventListener("visibilitychange", syncPlayback);
+    };
+  }, []);
+
   return (
     <div className="relative bg-[#fbf9f5] text-[#23403d] dark:bg-abyss-950 dark:text-[#edf7f5]">
       {/* ── cinematic hero ── */}
       <section className="cinema-hero relative flex min-h-screen flex-col overflow-hidden bg-background text-foreground">
         <video
-          autoPlay
+          ref={heroVideoRef}
           loop
           muted
           playsInline
+          preload="none"
           poster="/cinema-hero-poster.jpg"
           className="absolute inset-0 z-0 h-full w-full object-cover"
           aria-hidden="true"
