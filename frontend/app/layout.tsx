@@ -1,11 +1,15 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import ThemeProvider from "@/components/theme/ThemeProvider";
 
-const inter = Inter({
+/* Self-hosted variable font — production build works offline / behind
+   proxies (next/font/google fetches at build time and fails without
+   network, as it did on the premium clinic site). */
+const inter = localFont({
+  src: "./fonts/Inter-var.woff2",
+  weight: "100 900",
   variable: "--font-inter",
-  subsets: ["latin"],
   display: "swap",
 });
 
