@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { asyncHandler } from "../lib/asyncHandler";
 import { getDb } from "../db";
 import { sessionClinicId } from "../middleware/auth";
 import { patientLimit } from "../lib/plans";
@@ -26,18 +27,43 @@ function validate(input: Record<string, unknown>, partial: boolean): string | nu
     if (!pred(input[field])) return msg;
     return null;
   };
+  const str = (max: number) => (v: unknown) =>
+    typeof v === "string" && v.trim().length > 0 && v.length <= max;
   return (
-    check("name", (v) => typeof v === "string" && v.trim().length > 0, "name is required") ??
-    check("age", (v) => typeof v === "number" && v >= 0 && v <= 120, "age must be a number 0-120") ??
-    check("phone", (v) => typeof v === "string" && v.trim().length > 0, "phone is required") ??
-    check("treatment", (v) => typeof v === "string" && v.trim().length > 0, "treatment is required") ??
+    check("name", str(120), "name is required (max 120 characters)") ??
+    check(
+      "age",
+      (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 120,
+      "age must be a whole number 0-120",
+    ) ??
+    check("phone", str(20), "phone is required (max 20 characters)") ??
+    check("treatment", str(120), "treatment is required (max 120 characters)") ??
     check("status", (v) => isPatientStatus(v), "status must be active|completed|follow-up") ??
-    check("nextVisit", (v) => typeof v === "string" && !Number.isNaN(Date.parse(v)), "nextVisit must be an ISO date string") ??
-    (input.email !== undefined && input.email !== "" && typeof input.email !== "string"
-      ? "email must be a string"
+    check(
+      "nextVisit",
+      (v) => {
+        if (typeof v !== "string") return false;
+        const t = Date.parse(v);
+        if (Number.isNaN(t)) return false;
+        const year = new Date(t).getUTCFullYear();
+        return year >= 2000 && year <= 2100;
+      },
+      "nextVisit must be a valid date",
+    ) ??
+    (input.email !== undefined &&
+    input.email !== "" &&
+    (typeof input.email !== "string" ||
+      input.email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim()))
+      ? "email must be a valid email address"
       : null) ??
-    (input.problem !== undefined && typeof input.problem !== "string"
-      ? "problem must be a string"
+    (input.problem !== undefined &&
+    (typeof input.problem !== "string" || input.problem.length > 1000)
+      ? "problem must be a string (max 1000 characters)"
+      : null) ??
+    (input.notes !== undefined &&
+    (typeof input.notes !== "string" || input.notes.length > 5000)
+      ? "notes must be a string (max 5000 characters)"
       : null) ??
     (input.ptReport !== undefined && (typeof input.ptReport !== "object" || input.ptReport === null || Array.isArray(input.ptReport))
       ? "ptReport must be an object"
@@ -46,7 +72,7 @@ function validate(input: Record<string, unknown>, partial: boolean): string | nu
 }
 
 // GET /api/patients?search=&status= -> 200 {patients:[...]} (this clinic only)
-patientsRouter.get("/", async (req, res) => {
+patientsRouter.get("/", asyncHandler(async (req, res) => {
   const clinicId = sessionClinicId(req);
   if (!clinicId) {
     res.status(403).json({ ok: false, message: "No clinic on this session" });
@@ -67,10 +93,10 @@ patientsRouter.get("/", async (req, res) => {
     );
   }
   res.json({ patients });
-});
+}));
 
 // POST /api/patients -> 201 {patient} | 402 when the plan's patient cap is hit
-patientsRouter.post("/", async (req, res) => {
+patientsRouter.post("/", asyncHandler(async (req, res) => {
   const clinicId = sessionClinicId(req);
   if (!clinicId) {
     res.status(403).json({ ok: false, message: "No clinic on this session" });
@@ -83,15 +109,17 @@ patientsRouter.post("/", async (req, res) => {
   }
   const db = getDb();
   const clinic = await db.getClinicById(clinicId);
-  if (clinic) {
-    const count = await db.countPatients(clinicId);
-    if (count >= patientLimit(clinic)) {
-      res.status(402).json({
-        ok: false,
-        message: `Patient limit reached for the ${clinic.plan === "basic" ? "Basic" : "Trial"} plan (${patientLimit(clinic)} patients). Upgrade to keep adding patients.`,
-      });
-      return;
-    }
+  if (!clinic) {
+    res.status(403).json({ ok: false, message: "Clinic not found — please sign in again" });
+    return;
+  }
+  const count = await db.countPatients(clinicId);
+  if (count >= patientLimit(clinic)) {
+    res.status(402).json({
+      ok: false,
+      message: `Patient limit reached for the ${clinic.plan === "basic" ? "Basic" : "Trial"} plan (${patientLimit(clinic)} patients). Upgrade to keep adding patients.`,
+    });
+    return;
   }
   const body = req.body as Record<string, unknown>;
   const input: CreatePatientInput = {
@@ -108,12 +136,12 @@ patientsRouter.post("/", async (req, res) => {
   };
   const patient = await db.createPatient(clinicId, input);
   res.status(201).json({ patient });
-});
+}));
 
 // GET /api/patients/:id/report -> 200 {patient, clinic} (this clinic only)
 // The PT report header (clinic name, doctor, phone, address, reg no.,
 // Google review link) comes from the Clinic record — never hard-coded.
-patientsRouter.get("/:id/report", async (req, res) => {
+patientsRouter.get("/:id/report", asyncHandler(async (req, res) => {
   const clinicId = sessionClinicId(req);
   if (!clinicId) {
     res.status(403).json({ ok: false, message: "No clinic on this session" });
@@ -133,10 +161,10 @@ patientsRouter.get("/:id/report", async (req, res) => {
     return;
   }
   res.json({ patient, clinic });
-});
+}));
 
 // PUT /api/patients/:id -> 200 {patient} (this clinic only)
-patientsRouter.put("/:id", async (req, res) => {
+patientsRouter.put("/:id", asyncHandler(async (req, res) => {
   const clinicId = sessionClinicId(req);
   if (!clinicId) {
     res.status(403).json({ ok: false, message: "No clinic on this session" });
@@ -166,10 +194,10 @@ patientsRouter.put("/:id", async (req, res) => {
     return;
   }
   res.json({ patient });
-});
+}));
 
 // DELETE /api/patients/:id -> 200 {ok:true} (this clinic only)
-patientsRouter.delete("/:id", async (req, res) => {
+patientsRouter.delete("/:id", asyncHandler(async (req, res) => {
   const clinicId = sessionClinicId(req);
   if (!clinicId) {
     res.status(403).json({ ok: false, message: "No clinic on this session" });
@@ -181,6 +209,6 @@ patientsRouter.delete("/:id", async (req, res) => {
     return;
   }
   res.json({ ok: true });
-});
+}));
 
 export { TREATMENTS };

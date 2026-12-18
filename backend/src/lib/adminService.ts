@@ -16,6 +16,7 @@ import type {
   Payment,
 } from "../types";
 import { trialDaysLeft, isReadOnly } from "./plans";
+import { istMonthKey } from "./dates";
 
 export interface AdminContext {
   /** Explicit flag: this call intentionally bypasses session tenancy. */
@@ -68,8 +69,10 @@ export async function getClinicOverviewAsAdmin(
     db.getPatients(clinicId),
     db.getAppointments(clinicId),
   ]);
-  const month = new Date().toISOString().slice(0, 7);
-  const inMonth = appointments.filter((a) => a.date.startsWith(month) && a.status !== "cancelled");
+  // Collected revenue = completed visits only (IST month), matching
+  // GET /api/appointments/revenue.
+  const month = istMonthKey();
+  const inMonth = appointments.filter((a) => a.date.startsWith(month) && a.status === "completed");
   const total = inMonth.reduce((sum, a) => sum + (Number.isFinite(a.fee) ? a.fee : 0), 0);
   await audit(db, ctx, clinicId, "admin.clinic.viewed", "clinic");
   return {

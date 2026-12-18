@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { asyncHandler } from "../lib/asyncHandler";
 import { getDb } from "../db";
 import { requireAdmin } from "../middleware/admin";
 import {
@@ -64,7 +65,7 @@ async function ownerEmailVerified(clinic: Clinic): Promise<boolean> {
 
 // GET /api/admin/clinics -> 200 {clinics:[{...clinic, patientCount, sheetStatus, ownerEmailVerified}]}
 // Pending clinics first, then newest.
-adminRouter.get("/clinics", async (_req, res) => {
+adminRouter.get("/clinics", asyncHandler(async (_req, res) => {
   const db = getDb();
   const clinics = await db.listClinics();
   const withCounts = await Promise.all(
@@ -80,10 +81,10 @@ adminRouter.get("/clinics", async (_req, res) => {
     return rank(a.planStatus) - rank(b.planStatus) || b.createdAt.localeCompare(a.createdAt);
   });
   res.json({ clinics: withCounts });
-});
+}));
 
 // GET /api/admin/clinics/:id -> 200 {clinic:{...clinic, patientCount, sheetStatus}}
-adminRouter.get("/clinics/:id", async (req, res) => {
+adminRouter.get("/clinics/:id", asyncHandler(async (req, res) => {
   const db = getDb();
   const clinic = await db.getClinicById(req.params.id);
   if (!clinic) {
@@ -98,11 +99,11 @@ adminRouter.get("/clinics/:id", async (req, res) => {
       ownerEmailVerified: await ownerEmailVerified(clinic),
     },
   });
-});
+}));
 
 // GET /api/admin/clinics/:id/overview -> full read-only snapshot (counts +
 // month revenue). Audit-logged (admin.clinic.viewed).
-adminRouter.get("/clinics/:id/overview", async (req, res) => {
+adminRouter.get("/clinics/:id/overview", asyncHandler(async (req, res) => {
   const overview = await getClinicOverviewAsAdmin(
     getDb(),
     req.params.id,
@@ -113,10 +114,10 @@ adminRouter.get("/clinics/:id/overview", async (req, res) => {
     return;
   }
   res.json({ overview });
-});
+}));
 
 // GET /api/admin/clinics/:id/patients -> 200 {patients} (read-only, audit-logged)
-adminRouter.get("/clinics/:id/patients", async (req, res) => {
+adminRouter.get("/clinics/:id/patients", asyncHandler(async (req, res) => {
   const clinic = await getDb().getClinicById(req.params.id);
   if (!clinic) {
     res.status(404).json({ ok: false, message: "Clinic not found" });
@@ -124,10 +125,10 @@ adminRouter.get("/clinics/:id/patients", async (req, res) => {
   }
   const patients = await listClinicPatientsAsAdmin(getDb(), req.params.id, adminCtx(req));
   res.json({ patients });
-});
+}));
 
 // GET /api/admin/clinics/:id/appointments -> 200 {appointments} (read-only, audit-logged)
-adminRouter.get("/clinics/:id/appointments", async (req, res) => {
+adminRouter.get("/clinics/:id/appointments", asyncHandler(async (req, res) => {
   const clinic = await getDb().getClinicById(req.params.id);
   if (!clinic) {
     res.status(404).json({ ok: false, message: "Clinic not found" });
@@ -135,10 +136,10 @@ adminRouter.get("/clinics/:id/appointments", async (req, res) => {
   }
   const appointments = await listClinicAppointmentsAsAdmin(getDb(), req.params.id, adminCtx(req));
   res.json({ appointments });
-});
+}));
 
 // GET /api/admin/clinics/:id/payments -> 200 {payments} (audit-logged)
-adminRouter.get("/clinics/:id/payments", async (req, res) => {
+adminRouter.get("/clinics/:id/payments", asyncHandler(async (req, res) => {
   const clinic = await getDb().getClinicById(req.params.id);
   if (!clinic) {
     res.status(404).json({ ok: false, message: "Clinic not found" });
@@ -146,12 +147,12 @@ adminRouter.get("/clinics/:id/payments", async (req, res) => {
   }
   const payments = await listClinicPaymentsAsAdmin(getDb(), req.params.id, adminCtx(req));
   res.json({ payments });
-});
+}));
 
 // POST /api/admin/clinics/:id/payments {amount, method, reference?, paidAt?, notes?}
 // -> 201 {payment, clinic} — records a manual UPI/bank payment and activates
 // (or renews) Basic for 30 days (DB_DESIGN.md §11 lifecycle).
-adminRouter.post("/clinics/:id/payments", async (req, res) => {
+adminRouter.post("/clinics/:id/payments", asyncHandler(async (req, res) => {
   const db = getDb();
   const clinic = await db.getClinicById(req.params.id);
   if (!clinic) {
@@ -160,8 +161,8 @@ adminRouter.post("/clinics/:id/payments", async (req, res) => {
   }
   const body = (req.body ?? {}) as Record<string, unknown>;
   const amount = Number(body.amount);
-  if (!Number.isFinite(amount) || amount <= 0 || !Number.isInteger(amount)) {
-    res.status(400).json({ ok: false, message: "amount must be a positive integer (₹)" });
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000 || !Number.isInteger(amount)) {
+    res.status(400).json({ ok: false, message: "amount must be a positive integer (₹, max ₹10,00,000)" });
     return;
   }
   if (!isPaymentMethod(body.method)) {
@@ -169,8 +170,15 @@ adminRouter.post("/clinics/:id/payments", async (req, res) => {
     return;
   }
   const paidAtRaw = typeof body.paidAt === "string" ? body.paidAt : "";
-  const paidAt = paidAtRaw && !Number.isNaN(Date.parse(paidAtRaw))
-    ? new Date(paidAtRaw).toISOString()
+  const paidAtParsed = paidAtRaw ? Date.parse(paidAtRaw) : NaN;
+  // Reject future-dated payments (typo guard) — a payment cannot be
+  // recorded before it happens.
+  if (!Number.isNaN(paidAtParsed) && paidAtParsed > Date.now() + 24 * 60 * 60 * 1000) {
+    res.status(400).json({ ok: false, message: "paidAt cannot be in the future" });
+    return;
+  }
+  const paidAt = !Number.isNaN(paidAtParsed)
+    ? new Date(paidAtParsed).toISOString()
     : new Date().toISOString();
   const payment = await recordClinicPaymentAsAdmin(
     db,
@@ -178,27 +186,33 @@ adminRouter.post("/clinics/:id/payments", async (req, res) => {
     {
       amount,
       method: body.method,
-      reference: typeof body.reference === "string" ? body.reference.trim() : undefined,
+      reference: typeof body.reference === "string" ? body.reference.trim().slice(0, 120) : undefined,
       paidAt,
-      notes: typeof body.notes === "string" ? body.notes.trim() : undefined,
+      notes: typeof body.notes === "string" ? body.notes.trim().slice(0, 500) : undefined,
     },
     adminCtx(req),
   );
   const updated = await db.getClinicById(clinic.id);
   res.status(201).json({ payment, clinic: updated });
-});
+}));
 
 // POST /api/admin/clinics/:id/approve -> 200 {clinic}
 // Sets planStatus active and STARTS the 7-day trial (trialEndsAt = now + 7d).
-adminRouter.post("/clinics/:id/approve", async (req, res) => {
+// Only a PENDING clinic can be approved: re-approving a past_due/cancelled
+// clinic would gift a fresh free trial / resurrect a cancelled account —
+// reactivation goes through record-payment instead.
+adminRouter.post("/clinics/:id/approve", asyncHandler(async (req, res) => {
   const db = getDb();
   const clinic = await db.getClinicById(req.params.id);
   if (!clinic) {
     res.status(404).json({ ok: false, message: "Clinic not found" });
     return;
   }
-  if (clinic.planStatus === "active") {
-    res.status(400).json({ ok: false, message: "Clinic is already active" });
+  if (clinic.planStatus !== "pending") {
+    res.status(400).json({
+      ok: false,
+      message: `Clinic is ${clinic.planStatus} — only a pending clinic can be approved. Record a payment to reactivate.`,
+    });
     return;
   }
   const updated = await db.updateClinic(clinic.id, {
@@ -215,11 +229,11 @@ adminRouter.post("/clinics/:id/approve", async (req, res) => {
   // Tell the clinic — no more silent onboarding (best-effort).
   await emailApproval(updated);
   res.json({ clinic: updated });
-});
+}));
 
 // POST /api/admin/clinics/:id/cancel -> 200 {clinic}
 // Login stays refused for cancelled clinics.
-adminRouter.post("/clinics/:id/cancel", async (req, res) => {
+adminRouter.post("/clinics/:id/cancel", asyncHandler(async (req, res) => {
   const db = getDb();
   const clinic = await db.getClinicById(req.params.id);
   if (!clinic) {
@@ -238,13 +252,15 @@ adminRouter.post("/clinics/:id/cancel", async (req, res) => {
   await logAdminAction(db, adminCtx(req), clinic.id, "clinic.cancelled");
   await mirrorToSheet(updated);
   res.json({ clinic: updated });
-});
+}));
 
-// GET /api/admin/registry-sync -> 200 {updated, pushed, errors[]}
+// POST /api/admin/registry-sync -> 200 {updated, pushed, errors[]}
 // Pulls Nirakar's sheet edits into the app (approving in the sheet starts
 // the trial the same way approving in the dashboard does) and pushes any
-// clinic rows that never made it to the sheet.
-adminRouter.get("/registry-sync", async (req, res) => {
+// clinic rows that never made it to the sheet. POST, not GET: it mutates
+// state (approvals, emails) and a GET would be triggerable cross-site via
+// a top-level navigation carrying the admin cookie.
+adminRouter.post("/registry-sync", asyncHandler(async (req, res) => {
   const db = getDb();
   const ctx = adminCtx(req);
   const rows = await fetchRegistryRows();
@@ -270,10 +286,15 @@ adminRouter.get("/registry-sync", async (req, res) => {
     // Mirror sheet status back into the app.
     const patch: Partial<typeof clinic> = {};
     if (isPlanStatus(row.status) && row.status !== clinic.planStatus) {
-      patch.planStatus = row.status;
-      // Sheet approval starts the trial, exactly like dashboard approval.
-      if (row.status === "active" && clinic.planStatus === "pending") {
-        patch.trialEndsAt = trialEndsAtFromNow();
+      // A cancelled clinic is never resurrected from the sheet — that
+      // would reactivate it with an expired trial clock. Reactivation
+      // goes through record-payment.
+      if (!(clinic.planStatus === "cancelled" && row.status === "active")) {
+        patch.planStatus = row.status;
+        // Sheet approval starts the trial, exactly like dashboard approval.
+        if (row.status === "active" && clinic.planStatus === "pending") {
+          patch.trialEndsAt = trialEndsAtFromNow();
+        }
       }
     }
     if (isPlan(row.plan) && row.plan !== clinic.plan) {
@@ -305,4 +326,4 @@ adminRouter.get("/registry-sync", async (req, res) => {
     errors,
     sheetsConfigured: isSheetsConfigured(),
   });
-});
+}));

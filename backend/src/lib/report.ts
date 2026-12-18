@@ -6,8 +6,9 @@ import type { PtReportFields, TreatmentEntry } from "../types";
 
 const MAX_ENTRIES = 30;
 
-function asString(v: unknown): string {
-  return typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "";
+function asString(v: unknown, max = 2000): string {
+  const s = typeof v === "string" ? v.trim() : typeof v === "number" ? String(v) : "";
+  return s.slice(0, max);
 }
 
 /** Trim + drop blank rows so saved reports never carry empty entries. */
@@ -18,8 +19,8 @@ export function cleanTreatmentEntries(entries?: unknown): TreatmentEntry[] {
     .map((e) => {
       const row = (e ?? {}) as Record<string, unknown>;
       return {
-        treatment: asString(row.treatment),
-        instructions: asString(row.instructions),
+        treatment: asString(row.treatment, 120),
+        instructions: asString(row.instructions, 200),
       };
     })
     .filter((e) => e.treatment.length > 0);
@@ -36,8 +37,8 @@ export function cleanPtReport(input?: unknown): PtReportFields | undefined {
   const electrotherapy = cleanTreatmentEntries(v.electrotherapy);
   const exerciseTherapy = cleanTreatmentEntries(v.exerciseTherapy);
   const cleaned: PtReportFields = {
-    height: asString(v.height) || undefined,
-    weight: asString(v.weight) || undefined,
+    height: asString(v.height, 40) || undefined,
+    weight: asString(v.weight, 40) || undefined,
     observation: asString(v.observation) || undefined,
     advice: asString(v.advice) || undefined,
     electrotherapy,
@@ -75,8 +76,8 @@ export function normalizePtReport(raw?: unknown): PtReportFields | undefined {
   const electrotherapy = entries("electrotherapy");
   const exerciseTherapy = entries("exerciseTherapy");
   const cleaned: PtReportFields = {
-    height: asString(v.height) || undefined,
-    weight: asString(v.weight) || undefined,
+    height: asString(v.height, 40) || undefined,
+    weight: asString(v.weight, 40) || undefined,
     observation: asString(v.observation) || undefined,
     advice: asString(v.advice) || undefined,
     electrotherapy,

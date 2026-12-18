@@ -165,6 +165,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     credentials: "include",
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    // Never spin forever on a hung backend. Generous: Sheets sync of a
+    // large patient list legitimately takes a while.
+    signal: init?.signal ?? AbortSignal.timeout(120_000),
   });
   if (res.status === 204) return {} as T;
   const data = await res.json().catch(() => ({}));
@@ -233,6 +236,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  deleteUser: (id: string) =>
+    request<{ ok: boolean }>(`/api/clinics/users/${id}`, { method: "DELETE" }),
 
   adminLogin: (email: string, password: string) =>
     request<{ ok: boolean; email: string }>("/api/admin/login", {
@@ -265,6 +270,7 @@ export const api = {
   registrySync: () =>
     request<{ ok: boolean; sheetRows: number; clinics: number; updated: number; pushed: number; errors: string[]; sheetsConfigured: boolean }>(
       "/api/admin/registry-sync",
+      { method: "POST" },
     ),
 
   listPatients: (search = "", status = "") => {

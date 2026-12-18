@@ -427,7 +427,20 @@ export class MongoDb implements Db {
       createdAt: now,
       updatedAt: now,
     };
-    await new ClinicModel(clinic).save();
+    try {
+      await new ClinicModel(clinic).save();
+    } catch (err) {
+      // Unique email/slug race (concurrent signups): tag it so callers can
+      // answer 409 instead of 500.
+      if ((err as { code?: number }).code === 11000) {
+        const dup = new Error("A clinic with this email already exists") as Error & {
+          code: string;
+        };
+        dup.code = "DUPLICATE_EMAIL";
+        throw dup;
+      }
+      throw err;
+    }
     return clinic;
   }
 
@@ -459,7 +472,19 @@ export class MongoDb implements Db {
       err.code = "DUPLICATE_EMAIL";
       throw err;
     }
-    await new UserModel(user).save();
+    try {
+      await new UserModel(user).save();
+    } catch (err) {
+      // Lost the check-then-insert race: the unique email index fired.
+      if ((err as { code?: number }).code === 11000) {
+        const dup = new Error("A user with this email already exists") as Error & {
+          code: string;
+        };
+        dup.code = "DUPLICATE_EMAIL";
+        throw dup;
+      }
+      throw err;
+    }
     return user;
   }
 
@@ -518,6 +543,11 @@ export class MongoDb implements Db {
   async listUsers(clinicId: string): Promise<User[]> {
     const docs = await UserModel.find({ clinicId }).sort({ createdAt: 1 }).lean();
     return docs.map(toUser);
+  }
+
+  async deleteUser(clinicId: string, id: string): Promise<boolean> {
+    const res = await UserModel.deleteOne({ clinicId, id });
+    return res.deletedCount > 0;
   }
 
   // ── Patients (clinic-scoped, soft-deleted excluded) ──────────────────
@@ -615,6 +645,12 @@ export class MongoDb implements Db {
     if (set.problem === "") {
       delete set.problem;
       unset.problem = "";
+    }
+    // Clearing the email arrives as undefined — $set:undefined is not a
+    // clear, so route it to $unset like problem/ptReport.
+    if ("email" in patch && !set.email) {
+      delete set.email;
+      unset.email = "";
     }
     // Any data edit re-queues the record for the sheet sync.
     set.syncState = "PENDING";

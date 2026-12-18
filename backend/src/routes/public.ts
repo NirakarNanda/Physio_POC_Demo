@@ -7,10 +7,13 @@
 // Rate-limited per IP so the open endpoint can't be spammed.
 
 import { Router } from "express";
+import { asyncHandler } from "../lib/asyncHandler";
 import { rateLimit } from "express-rate-limit";
 import { getDb } from "../db";
 import { isMailConfigured, sendBookingEmail } from "../lib/mailer";
 import { storePhone } from "../lib/phones";
+import { isSubscriptionActive } from "../lib/plans";
+import { istDateKey } from "../lib/dates";
 
 export const publicRouter = Router();
 
@@ -28,12 +31,6 @@ const bookLimiter = rateLimit({
   },
 });
 
-function localDateKey(d: Date = new Date()): string {
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${m}-${day}`;
-}
-
 function isRealDate(s: string): boolean {
   if (!DATE_RE.test(s)) return false;
   const [y, m, d] = s.split("-").map(Number);
@@ -42,11 +39,13 @@ function isRealDate(s: string): boolean {
 }
 
 // GET /api/public/clinics -> active clinics only, public fields.
-// The seeded demo clinic is NEVER offered for public booking.
+// The seeded demo clinic is NEVER offered for public booking, and neither
+// is a clinic whose trial/subscription has lapsed (the stored planStatus
+// flips lazily, so check the clock, not just the stored status).
 // Treatment names + fees are public (they're on the landing already).
-publicRouter.get("/clinics", async (_req, res) => {
+publicRouter.get("/clinics", asyncHandler(async (_req, res) => {
   const clinics = (await getDb().listClinics()).filter(
-    (c) => c.planStatus === "active" && !c.isDemo,
+    (c) => !c.isDemo && isSubscriptionActive(c),
   );
   res.json({
     clinics: clinics.map((c) => ({
@@ -58,12 +57,12 @@ publicRouter.get("/clinics", async (_req, res) => {
       defaultFee: c.settings.defaultFee,
     })),
   });
-});
+}));
 
 // POST /api/public/book -> 201 {appointment, emailSent}
 // Body: { clinic | clinicId | slug, name, phone, email?, date, time?,
 //         treatment?, problem?, message? }
-publicRouter.post("/book", bookLimiter, async (req, res) => {
+publicRouter.post("/book", bookLimiter, asyncHandler(async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const db = getDb();
 
@@ -76,7 +75,7 @@ publicRouter.post("/book", bookLimiter, async (req, res) => {
   if (clinicRef) {
     clinic = (await db.getClinicById(clinicRef)) ?? (await db.getClinicBySlug(clinicRef));
   }
-  if (!clinic || clinic.planStatus !== "active" || clinic.isDemo) {
+  if (!clinic || clinic.isDemo || !isSubscriptionActive(clinic)) {
     res.status(404).json({
       ok: false,
       message: "This clinic is not accepting online bookings right now.",
@@ -84,14 +83,14 @@ publicRouter.post("/book", bookLimiter, async (req, res) => {
     return;
   }
 
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  const phoneRaw = typeof body.phone === "string" ? body.phone.trim() : "";
-  const email = typeof body.email === "string" ? body.email.trim() : "";
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 120) : "";
+  const phoneRaw = typeof body.phone === "string" ? body.phone.trim().slice(0, 20) : "";
+  const email = typeof body.email === "string" ? body.email.trim().slice(0, 254) : "";
   const date = typeof body.date === "string" ? body.date.trim() : "";
   const time =
     typeof body.time === "string" && TIME_RE.test(body.time.trim()) ? body.time.trim() : "09:00";
-  const problem = typeof body.problem === "string" ? body.problem.trim() : "";
-  const message = typeof body.message === "string" ? body.message.trim() : "";
+  const problem = typeof body.problem === "string" ? body.problem.trim().slice(0, 1000) : "";
+  const message = typeof body.message === "string" ? body.message.trim().slice(0, 1000) : "";
 
   if (!name) {
     res.status(400).json({ ok: false, message: "name is required" });
@@ -101,14 +100,18 @@ publicRouter.post("/book", bookLimiter, async (req, res) => {
     res.status(400).json({ ok: false, message: "Enter a valid phone number" });
     return;
   }
-  if (!isRealDate(date) || date < localDateKey()) {
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ ok: false, message: "Enter a valid email address" });
+    return;
+  }
+  if (!isRealDate(date) || date < istDateKey()) {
     res.status(400).json({ ok: false, message: "date must be today or a future date (yyyy-mm-dd)" });
     return;
   }
 
   const treatmentName =
     typeof body.treatment === "string" && body.treatment.trim()
-      ? body.treatment.trim()
+      ? body.treatment.trim().slice(0, 120)
       : "General Checkup";
   const matched = clinic.settings.treatments.find((t) => t.name === treatmentName);
   const fee = matched ? matched.fee : clinic.settings.defaultFee;
@@ -152,4 +155,4 @@ publicRouter.post("/book", bookLimiter, async (req, res) => {
     emailSent,
     mailConfigured: isMailConfigured(),
   });
-});
+}));

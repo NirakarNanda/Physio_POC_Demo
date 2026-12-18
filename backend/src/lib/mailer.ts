@@ -63,6 +63,12 @@ export async function sendEmail(
       port: env.port,
       secure: env.port === 465,
       auth: { user: env.user, pass: env.pass },
+      // Nodemailer's defaults wait up to 2 minutes on a dead SMTP server —
+      // that would hang signup/approval/booking responses. Fail fast;
+      // email is best-effort everywhere it is used.
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
     });
     const info = await transporter.sendMail({
       from: `"${input.fromName ?? "MoveWell"}" <${env.user}>`,

@@ -26,6 +26,21 @@ dotenv.config();
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
+const IS_PRODUCTION = process.env.NODE_ENV === "production";
+
+app.disable("x-powered-by");
+
+// Baseline security headers (no helmet dependency — these are the ones
+// that matter for a JSON API serving a separate frontend origin).
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  if (IS_PRODUCTION) {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
+  next();
+});
 
 // CORS: in dev, reflect any localhost/127.0.0.1 origin with credentials.
 // In production (NODE_ENV=production), restrict to FRONTEND_URL.
@@ -41,18 +56,44 @@ app.use(
       }
       if (LOCALHOST_ORIGIN.test(origin)) return callback(null, origin);
       if (frontendUrl && origin === frontendUrl) return callback(null, origin);
-      return callback(new Error("Not allowed by CORS"));
+      const err = new Error("Not allowed by CORS") as Error & { status: number };
+      err.status = 403;
+      return callback(err);
     },
     credentials: true,
   })
 );
 
-app.use(express.json());
+app.use(express.json({ limit: "256kb" }));
+
+// Session secret: a known fallback in production would let anyone forge
+// signed session cookies (the fallback string is in the public repo).
+// Refuse to boot in production without a real secret; warn loudly in dev.
+const SESSION_SECRET = (process.env.SESSION_SECRET ?? "").trim();
+if (!SESSION_SECRET) {
+  if (IS_PRODUCTION) {
+    throw new Error(
+      "[server] SESSION_SECRET is not set — refusing to boot in production with a known session secret. Set SESSION_SECRET in the backend .env.",
+    );
+  }
+  console.warn(
+    "[server] ⚠️  SESSION_SECRET is not set — using the dev fallback secret. Set SESSION_SECRET in the backend .env before deploying.",
+  );
+}
+
+// Cookie SameSite: "lax" (default) works when frontend and backend share a
+// site (same domain or localhost). If they are deployed on different sites
+// (e.g. frontend on Vercel, backend on Render), the browser will not send
+// a lax cookie on cross-site API calls and login silently breaks — set
+// COOKIE_SAMESITE=none in that case (requires HTTPS; secure is forced on).
+const COOKIE_SAMESITE = (
+  (process.env.COOKIE_SAMESITE ?? "lax").trim().toLowerCase() || "lax"
+) as "lax" | "strict" | "none";
 
 app.use(
   session({
     name: SESSION_COOKIE_NAME,
-    secret: process.env.SESSION_SECRET || "movewell-dev-secret",
+    secret: SESSION_SECRET || "movewell-dev-secret",
     // Shared store so password reset can invalidate a user's sessions
     // (lib/sessionStore.ts). In-memory, single process — v1 accepted.
     store: sessionStore,
@@ -60,8 +101,8 @@ app.use(
     saveUninitialized: false,
     cookie: {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
+      secure: IS_PRODUCTION || COOKIE_SAMESITE === "none",
+      sameSite: COOKIE_SAMESITE,
       maxAge: 1000 * 60 * 60 * 12, // 12h
     },
   })
@@ -80,7 +121,9 @@ function getDbModeSafe(): string {
 }
 
 app.use("/api/auth", authRouter);
-app.use("/api/clinics", requireAuth, requireClinic, clinicsRouter);
+// Plan gate on clinics too: an expired clinic is read-only EVERYWHERE —
+// settings, clinic profile and team writes included (GETs still pass).
+app.use("/api/clinics", requireAuth, requireClinic, requireActiveSubscription, clinicsRouter);
 // Developer login first — /login, /logout, /me have no admin session yet.
 // adminRouter (requireAdmin) only handles the rest.
 app.use("/api/admin", adminAuthRouter);
@@ -94,6 +137,33 @@ app.use("/api/public", publicRouter);
 app.use("/api", (_req, res) => {
   res.status(404).json({ ok: false, message: "Not found" });
 });
+
+// Global JSON error handler — async route failures land here via
+// asyncHandler (lib/asyncHandler.ts); body-parser errors (malformed JSON,
+// oversized payload) land here too. Never leak stack traces or HTML.
+app.use(
+  (
+    err: Error & { status?: number; statusCode?: number; type?: string },
+    _req: express.Request,
+    res: express.Response,
+    _next: express.NextFunction,
+  ) => {
+    const status = err.status ?? err.statusCode ?? 500;
+    if (status >= 500) {
+      console.error("[server] unhandled error:", err);
+    }
+    if (res.headersSent) return;
+    res.status(status).json({
+      ok: false,
+      message:
+        status === 413
+          ? "Request payload too large"
+          : status === 400
+            ? "Invalid request body"
+            : "Something went wrong — please try again",
+    });
+  },
+);
 
 // Desktop mode: the Electron shell points MOVEWELL_STATIC_DIR at the
 // exported Next.js frontend, and this server delivers the whole app from one

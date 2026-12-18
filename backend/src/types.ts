@@ -333,6 +333,9 @@ export interface Db {
   /** Look up by the SHA-256 hash of an email-verification token. */
   getUserByEmailVerifyTokenHash(hash: string): Promise<User | null>;
   listUsers(clinicId: string): Promise<User[]>;
+  /** Hard-delete a clinic user (assistant removal). Clinic-scoped: a user
+   *  id from another clinic must never match. */
+  deleteUser(clinicId: string, id: string): Promise<boolean>;
   getPatients(clinicId: string): Promise<Patient[]>;
   countPatients(clinicId: string): Promise<number>;
   getPatientById(clinicId: string, id: string): Promise<Patient | null>;

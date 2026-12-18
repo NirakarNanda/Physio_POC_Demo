@@ -1,4 +1,6 @@
 import { Router } from "express";
+import { asyncHandler } from "../lib/asyncHandler";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { getDb } from "../db";
 import {
   adminConfigured,
@@ -7,6 +9,7 @@ import {
   verifyAdminPassword,
 } from "../middleware/admin";
 import { logAdminAction } from "../lib/adminService";
+import { regenerateSession } from "../lib/sessionStore";
 
 // Dedicated developer login — the ONE way to become admin.
 // Separate from Clinic Login (/api/auth/login): an admin session carries
@@ -17,11 +20,32 @@ export const adminAuthRouter = Router();
 const NOT_CONFIGURED =
   "Admin login is not configured — set ADMIN_EMAILS and ADMIN_PASSWORD on the backend";
 
+// The developer password guards every clinic's data — brute-force guard
+// (failed attempts only, same shape as clinic login).
+const adminLoginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => {
+    const email =
+      typeof (req.body as { email?: unknown })?.email === "string"
+        ? (req.body as { email: string }).email.trim().toLowerCase()
+        : "";
+    return `${ipKeyGenerator(req.ip ?? "")}:${email}`;
+  },
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    ok: false,
+    message: "Too many failed sign-in attempts — please wait a few minutes and try again.",
+  },
+});
+
 // POST /api/admin/login {email, password} -> 200 {ok, email} or 401/503
 // 503 when the backend has no ADMIN_EMAILS / ADMIN_PASSWORD configured.
 // 401 is generic — it never says whether the email or the password failed.
 // Both checks always run, so a wrong email costs the same as a wrong password.
-adminAuthRouter.post("/login", async (req, res) => {
+adminAuthRouter.post("/login", adminLoginLimiter, asyncHandler(async (req, res) => {
   if (!adminConfigured()) {
     res.status(503).json({ ok: false, message: NOT_CONFIGURED });
     return;
@@ -35,6 +59,9 @@ adminAuthRouter.post("/login", async (req, res) => {
     res.status(401).json({ ok: false, message: "Invalid admin credentials" });
     return;
   }
+  // Fresh session id at sign-in (fixation defence); keeps any clinic
+  // identity sharing this cookie.
+  await regenerateSession(req);
   req.session.admin = { email };
   // Audit-log the login; a log failure must never block a good login.
   try {
@@ -50,7 +77,7 @@ adminAuthRouter.post("/login", async (req, res) => {
     console.error("[admin] audit log failed:", (err as Error).message);
   }
   res.json({ ok: true, email });
-});
+}));
 
 // GET /api/admin/me -> 200 {ok, admin:{email}} or 401
 adminAuthRouter.get("/me", (req, res) => {
@@ -65,7 +92,7 @@ adminAuthRouter.get("/me", (req, res) => {
 // POST /api/admin/logout -> 200 {ok:true}
 // Clears only the admin flag — a clinic session in the same cookie stays
 // signed in.
-adminAuthRouter.post("/logout", async (req, res) => {
+adminAuthRouter.post("/logout", asyncHandler(async (req, res) => {
   const admin = sessionAdmin(req);
   if (admin?.email) {
     try {
@@ -89,4 +116,4 @@ adminAuthRouter.post("/logout", async (req, res) => {
     }
     res.json({ ok: true });
   });
-});
+}));

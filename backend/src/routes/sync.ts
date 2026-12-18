@@ -10,6 +10,7 @@
 // on the sheet.
 
 import { Router } from "express";
+import { asyncHandler } from "../lib/asyncHandler";
 import { getDb } from "../db";
 import { sessionClinicId } from "../middleware/auth";
 import { requireActiveSubscription } from "../middleware/plan";
@@ -22,7 +23,7 @@ import {
 export const syncRouter = Router();
 
 // GET /api/sync/status -> counts for the sync badge + Sync Now button
-syncRouter.get("/status", async (req, res) => {
+syncRouter.get("/status", asyncHandler(async (req, res) => {
   const clinicId = sessionClinicId(req);
   if (!clinicId) {
     res.status(403).json({ ok: false, message: "No clinic on this session" });
@@ -40,10 +41,10 @@ syncRouter.get("/status", async (req, res) => {
     synced: live.filter((p) => p.syncState === "SYNCED").length,
     total: live.length,
   });
-});
+}));
 
 // POST /api/sync -> push every queued patient of this clinic to the sheet
-syncRouter.post("/", requireActiveSubscription, async (req, res) => {
+syncRouter.post("/", requireActiveSubscription, asyncHandler(async (req, res) => {
   const clinicId = sessionClinicId(req);
   if (!clinicId) {
     res.status(403).json({ ok: false, message: "No clinic on this session" });
@@ -91,4 +92,4 @@ syncRouter.post("/", requireActiveSubscription, async (req, res) => {
     }
   }
   res.json({ ok: true, configured: true, synced, failed, results });
-});
+}));

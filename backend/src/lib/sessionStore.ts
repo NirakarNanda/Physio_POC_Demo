@@ -20,10 +20,33 @@ interface StoredSession {
   [key: string]: unknown;
 }
 
+/** Rotate the session id at sign-in (session-fixation defence), keeping
+ *  the other identity (admin/clinic) that may share this cookie. */
+export async function regenerateSession(req: {
+  session: {
+    regenerate: (cb: (err?: Error) => void) => void;
+    user?: SessionUser;
+    admin?: { email: string };
+  };
+}): Promise<void> {
+  const keepUser = req.session.user;
+  const keepAdmin = req.session.admin;
+  await new Promise<void>((resolve, reject) => {
+    req.session.regenerate((err) => (err ? reject(err) : resolve()));
+  });
+  if (keepUser) req.session.user = keepUser;
+  if (keepAdmin) req.session.admin = keepAdmin;
+}
+
 /** Destroy every clinic session belonging to `userId` (password reset:
  *  a reset must log out whoever held the old password). Admin sessions
- *  are untouched. Best-effort — never throws. */
-export async function destroySessionsForUser(userId: string): Promise<number> {
+ *  are untouched. `exceptSid` keeps one session alive (change-password
+ *  keeps the session that proved the current password). Best-effort —
+ *  never throws. */
+export async function destroySessionsForUser(
+  userId: string,
+  exceptSid?: string,
+): Promise<number> {
   const sessions = await new Promise<Record<string, StoredSession> | null>((resolve) => {
     sessionStore.all((err, all) => {
       if (err || !all) resolve(null);
@@ -34,7 +57,7 @@ export async function destroySessionsForUser(userId: string): Promise<number> {
   let destroyed = 0;
   await Promise.all(
     Object.entries(sessions)
-      .filter(([, s]) => s?.user?.userId === userId)
+      .filter(([sid, s]) => s?.user?.userId === userId && sid !== exceptSid)
       .map(
         ([sid]) =>
           new Promise<void>((resolve) => {

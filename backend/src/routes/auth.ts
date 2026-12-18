@@ -1,7 +1,8 @@
 import bcrypt from "bcrypt";
 import { randomUUID } from "crypto";
 import { Router } from "express";
-import { rateLimit } from "express-rate-limit";
+import { asyncHandler } from "../lib/asyncHandler";
+import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { SESSION_COOKIE_NAME } from "../config";
 import { getDb } from "../db";
 import { requireAuth, type SessionUser } from "../middleware/auth";
@@ -11,7 +12,7 @@ import {
   sendSignupConfirmationEmail,
   sendVerificationEmail,
 } from "../lib/mailer";
-import { destroySessionsForUser } from "../lib/sessionStore";
+import { destroySessionsForUser, regenerateSession } from "../lib/sessionStore";
 import {
   EMAIL_VERIFY_TTL_MS,
   PASSWORD_RESET_TTL_MS,
@@ -39,6 +40,46 @@ const recoveryLimiter = rateLimit({
     message: "Too many attempts — please wait a few minutes and try again.",
   },
 });
+
+// Login brute-force guard: only FAILED attempts count, so a busy clinic
+// behind one NAT IP is never locked out by successful sign-ins.
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  // Key by IP + account: brute-forcing one clinic's email must not lock
+  // every other clinic sharing the same network (clinic Wi-Fi NAT) out.
+  keyGenerator: (req) => {
+    const email =
+      typeof (req.body as { email?: unknown })?.email === "string"
+        ? (req.body as { email: string }).email.trim().toLowerCase()
+        : "";
+    return `${ipKeyGenerator(req.ip ?? "")}:${email}`;
+  },
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    ok: false,
+    message: "Too many failed sign-in attempts — please wait a few minutes and try again.",
+  },
+});
+
+// Signup spam guard (each signup also sends two emails + a sheet row).
+const signupLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    ok: false,
+    message: "Too many registration attempts — please wait a few minutes and try again.",
+  },
+});
+
+// Precomputed bcrypt hash compared against when the email is unknown, so
+// "no such account" costs the same time as "wrong password" (no timing
+// oracle for account enumeration).
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync("movewell-timing-equalizer", 10);
 
 /** Public clinic summary returned by /me (and after login). */
 export interface ClinicSummary {
@@ -92,13 +133,13 @@ async function uniqueSlug(name: string): Promise<string> {
 // -> 201 {ok:true, clinic:{id,name,planStatus}} — NO auto-login, NO trial yet.
 // The clinic is created "pending"; Nirakar approves it (developer dashboard
 // or sheet), which starts the 7-day trial. 409 on duplicate email.
-authRouter.post("/signup", async (req, res) => {
+authRouter.post("/signup", signupLimiter, asyncHandler(async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
-  const clinicName = typeof body.clinicName === "string" ? body.clinicName.trim() : "";
-  const doctorName = typeof body.doctorName === "string" ? body.doctorName.trim() : "";
-  const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
-  const phoneRaw = typeof body.phone === "string" ? body.phone.trim() : "";
-  const city = typeof body.city === "string" ? body.city.trim() : "";
+  const clinicName = typeof body.clinicName === "string" ? body.clinicName.trim().slice(0, 120) : "";
+  const doctorName = typeof body.doctorName === "string" ? body.doctorName.trim().slice(0, 120) : "";
+  const email = typeof body.email === "string" ? body.email.trim().toLowerCase().slice(0, 254) : "";
+  const phoneRaw = typeof body.phone === "string" ? body.phone.trim().slice(0, 20) : "";
+  const city = typeof body.city === "string" ? body.city.trim().slice(0, 80) : "";
   const password = typeof body.password === "string" ? body.password : "";
 
   if (!clinicName) {
@@ -122,8 +163,8 @@ authRouter.post("/signup", async (req, res) => {
     res.status(400).json({ ok: false, message: "City is required" });
     return;
   }
-  if (password.length < 8) {
-    res.status(400).json({ ok: false, message: "Password must be at least 8 characters" });
+  if (password.length < 8 || password.length > 256) {
+    res.status(400).json({ ok: false, message: "Password must be 8–256 characters" });
     return;
   }
 
@@ -148,10 +189,10 @@ authRouter.post("/signup", async (req, res) => {
       email,
       phone,
       city,
-      state: typeof body.state === "string" ? body.state.trim() : undefined,
-      address: typeof body.address === "string" ? body.address.trim() : undefined,
+      state: typeof body.state === "string" ? body.state.trim().slice(0, 80) : undefined,
+      address: typeof body.address === "string" ? body.address.trim().slice(0, 300) : undefined,
       registrationNo:
-        typeof body.registrationNo === "string" ? body.registrationNo.trim() : undefined,
+        typeof body.registrationNo === "string" ? body.registrationNo.trim().slice(0, 60) : undefined,
     });
     const passwordHash = await bcrypt.hash(password, 10);
     const now = new Date().toISOString();
@@ -192,15 +233,27 @@ authRouter.post("/signup", async (req, res) => {
         /* best effort — the orphan is visible in the admin list */
       }
     }
+    // Lost a duplicate-email race (unique index fired after the pre-check):
+    // that is a 409, not a server error.
+    if ((err as Error & { code?: string }).code === "DUPLICATE_EMAIL") {
+      res.status(409).json({ ok: false, message: "An account with this email already exists — try signing in instead" });
+      return;
+    }
     console.error("[auth] signup failed:", (err as Error).message);
     res.status(500).json({ ok: false, message: "Signup failed — please try again" });
     return;
   }
 
-  // Registry row — best-effort, never blocks signup.
-  const sheet = await appendClinicRow(clinic);
-  if (sheet.ok && sheet.rowId) {
-    await db.updateClinic(clinic.id, { sheetRowId: sheet.rowId });
+  // Registry row — best-effort, never blocks signup. Guarded end-to-end:
+  // the clinic already exists at this point, so a sheet/DB hiccup here
+  // must not turn a successful registration into an error response.
+  try {
+    const sheet = await appendClinicRow(clinic);
+    if (sheet.ok && sheet.rowId) {
+      await db.updateClinic(clinic.id, { sheetRowId: sheet.rowId });
+    }
+  } catch (err) {
+    console.error("[auth] registry row failed (signup unaffected):", (err as Error).message);
   }
 
   res.status(201).json({
@@ -209,11 +262,11 @@ authRouter.post("/signup", async (req, res) => {
       "Registration received — your clinic is awaiting approval. We'll activate your 7-day free trial once approved.",
     clinic: { id: clinic.id, name: clinic.name, planStatus: clinic.planStatus },
   });
-});
+}));
 
 // POST /api/auth/login {email, password} -> 200 {ok:true, user, clinic} or 401/403
 // Approval gate: clinics with planStatus "pending" or "cancelled" cannot log in.
-authRouter.post("/login", async (req, res) => {
+authRouter.post("/login", loginLimiter, asyncHandler(async (req, res) => {
   const { email, password } = req.body ?? {};
   if (typeof email !== "string" || typeof password !== "string") {
     res.status(400).json({ ok: false, message: "email and password are required" });
@@ -222,12 +275,10 @@ authRouter.post("/login", async (req, res) => {
   const db = getDb();
   // Trim the email: protects against copy-paste trailing-space typos.
   const user = await db.getUserByEmail(email.trim());
-  if (!user) {
-    res.status(401).json({ ok: false, message: "Invalid email or password", ...loginHint() });
-    return;
-  }
-  const match = await bcrypt.compare(password, user.passwordHash);
-  if (!match) {
+  // Always run a bcrypt compare (dummy hash for unknown emails) so the
+  // response time does not reveal whether the account exists.
+  const match = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+  if (!user || !match) {
     res.status(401).json({ ok: false, message: "Invalid email or password", ...loginHint() });
     return;
   }
@@ -261,18 +312,21 @@ authRouter.post("/login", async (req, res) => {
     clinicId: user.clinicId,
     role: user.role,
   };
+  // Fresh session id at sign-in (fixation defence); keeps any admin
+  // identity sharing this cookie.
+  await regenerateSession(req);
   req.session.user = sessionUser;
   res.json({
     ok: true,
     user: { name: sessionUser.name, email: sessionUser.email, role: sessionUser.role },
     clinic: clinicSummary(current),
   });
-});
+}));
 
 // GET /api/auth/me -> 200 {ok:true, user, clinic} when session valid, 401 otherwise
 // (Admin status is NOT reported here — admin is a separate session now,
 // see /api/admin/me.)
-authRouter.get("/me", async (req, res) => {
+authRouter.get("/me", asyncHandler(async (req, res) => {
   const user = req.session.user;
   if (!user?.email) {
     res.status(401).json({ ok: false, message: "Not authenticated" });
@@ -285,18 +339,18 @@ authRouter.get("/me", async (req, res) => {
     user: { name: user.name, email: user.email, role: user.role },
     clinic: current ? clinicSummary(current) : null,
   });
-});
+}));
 
 // POST /api/auth/change-password {currentPassword, newPassword} -> 200 {ok:true}
 // Requires a valid session. Verifies the current password before replacing it.
-authRouter.post("/change-password", requireAuth, async (req, res) => {
+authRouter.post("/change-password", requireAuth, asyncHandler(async (req, res) => {
   const { currentPassword, newPassword } = req.body ?? {};
   if (typeof currentPassword !== "string" || typeof newPassword !== "string") {
     res.status(400).json({ ok: false, message: "currentPassword and newPassword are required" });
     return;
   }
-  if (newPassword.length < 8) {
-    res.status(400).json({ ok: false, message: "New password must be at least 8 characters" });
+  if (newPassword.length < 8 || newPassword.length > 256) {
+    res.status(400).json({ ok: false, message: "New password must be 8–256 characters" });
     return;
   }
   if (newPassword === currentPassword) {
@@ -317,14 +371,17 @@ authRouter.post("/change-password", requireAuth, async (req, res) => {
   }
   const passwordHash = await bcrypt.hash(newPassword, 10);
   await db.upsertUser({ ...user, passwordHash });
+  // A password change should evict every OTHER session (same rule as
+  // reset) — keep only the session that proved the current password.
+  await destroySessionsForUser(user.id, req.sessionID);
   res.json({ ok: true });
-});
+}));
 
 // POST /api/auth/forgot-password {email} -> always 200 (no enumeration).
 // If the account exists, a single-use reset token (SHA-256 hash + 1h
 // expiry on the user record) is emailed; with MAIL_* unset the link is
 // logged server-side so the dev flow still works.
-authRouter.post("/forgot-password", recoveryLimiter, async (req, res) => {
+authRouter.post("/forgot-password", recoveryLimiter, asyncHandler(async (req, res) => {
   const email =
     typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
   const generic = {
@@ -352,13 +409,13 @@ authRouter.post("/forgot-password", recoveryLimiter, async (req, res) => {
     console.error("[auth] forgot-password failed:", (err as Error).message);
   }
   res.json(generic);
-});
+}));
 
 // POST /api/auth/reset-password {token, newPassword} -> 200 {ok:true}
 // Single-use: the token hash is cleared on redemption, and every existing
 // session for the user is destroyed (whoever held the old password is
 // logged out everywhere).
-authRouter.post("/reset-password", recoveryLimiter, async (req, res) => {
+authRouter.post("/reset-password", recoveryLimiter, asyncHandler(async (req, res) => {
   const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
   const newPassword =
     typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
@@ -366,8 +423,8 @@ authRouter.post("/reset-password", recoveryLimiter, async (req, res) => {
     res.status(400).json({ ok: false, message: "This reset link is invalid or has expired. Request a new one." });
     return;
   }
-  if (newPassword.length < 8) {
-    res.status(400).json({ ok: false, message: "Password must be at least 8 characters" });
+  if (newPassword.length < 8 || newPassword.length > 256) {
+    res.status(400).json({ ok: false, message: "Password must be 8–256 characters" });
     return;
   }
   const db = getDb();
@@ -385,12 +442,12 @@ authRouter.post("/reset-password", recoveryLimiter, async (req, res) => {
   const killed = await destroySessionsForUser(user.id);
   console.log(`[auth] password reset for ${user.email} (${killed} session(s) invalidated)`);
   res.json({ ok: true, message: "Password updated — sign in with your new password." });
-});
+}));
 
 // GET /api/auth/verify-email?token=... -> 200 {ok:true}
 // Marks the owner's email verified. NON-BLOCKING by design: login and
 // approval never check this flag.
-authRouter.get("/verify-email", recoveryLimiter, async (req, res) => {
+authRouter.get("/verify-email", recoveryLimiter, asyncHandler(async (req, res) => {
   const token = typeof req.query.token === "string" ? req.query.token.trim() : "";
   if (!token) {
     res.status(400).json({ ok: false, message: "This verification link is invalid or has expired." });
@@ -409,7 +466,7 @@ authRouter.get("/verify-email", recoveryLimiter, async (req, res) => {
   });
   console.log(`[auth] email verified for ${user.email}`);
   res.json({ ok: true, message: "Email confirmed — thank you." });
-});
+}));
 
 // POST /api/auth/logout -> 200 {ok:true} (destroys session)
 authRouter.post("/logout", (req, res) => {
@@ -418,7 +475,14 @@ authRouter.post("/logout", (req, res) => {
       res.status(500).json({ ok: false, message: "Failed to log out" });
       return;
     }
-    res.clearCookie(SESSION_COOKIE_NAME);
+    // Clear with the same attributes the cookie was set with, or some
+    // browsers keep the (now dead) cookie around.
+    res.clearCookie(SESSION_COOKIE_NAME, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      path: "/",
+    });
     res.json({ ok: true });
   });
 });

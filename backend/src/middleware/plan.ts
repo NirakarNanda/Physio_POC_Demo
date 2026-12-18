@@ -16,29 +16,35 @@ export async function requireActiveSubscription(
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+  try {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+      next();
+      return;
+    }
+    const clinicId = sessionClinicId(req);
+    if (!clinicId) {
+      res.status(403).json({ ok: false, message: "No clinic on this session — please sign in again" });
+      return;
+    }
+    const clinic = await getDb().getClinicById(clinicId);
+    if (!clinic) {
+      res.status(403).json({ ok: false, message: "Clinic not found — please sign in again" });
+      return;
+    }
+    // Lazy lifecycle flip: an expired trial / subscription becomes past_due.
+    const current = await syncPlanStatusIfNeeded(getDb(), clinic);
+    if (!isSubscriptionActive(current)) {
+      res.status(402).json({
+        ok: false,
+        message:
+          "Your trial or subscription has expired — the clinic is read-only. Upgrade to Basic (₹399/mo) to keep adding patients and appointments.",
+      });
+      return;
+    }
     next();
-    return;
+  } catch (err) {
+    // Express 4 does not catch async middleware rejections — forward to
+    // the JSON error handler instead of hanging/crashing.
+    next(err);
   }
-  const clinicId = sessionClinicId(req);
-  if (!clinicId) {
-    res.status(403).json({ ok: false, message: "No clinic on this session — please sign in again" });
-    return;
-  }
-  const clinic = await getDb().getClinicById(clinicId);
-  if (!clinic) {
-    res.status(403).json({ ok: false, message: "Clinic not found — please sign in again" });
-    return;
-  }
-  // Lazy lifecycle flip: an expired trial / subscription becomes past_due.
-  const current = await syncPlanStatusIfNeeded(getDb(), clinic);
-  if (!isSubscriptionActive(current)) {
-    res.status(402).json({
-      ok: false,
-      message:
-        "Your trial or subscription has expired — the clinic is read-only. Upgrade to Basic (₹399/mo) to keep adding patients and appointments.",
-    });
-    return;
-  }
-  next();
 }

@@ -301,7 +301,21 @@ export class JsonFileDb implements Db {
       }
       console.log(`[db:json] no store file yet at ${DB_FILE}; starting empty`);
     } catch (err) {
-      console.warn("[db:json] could not read db.json, starting empty:", (err as Error).message);
+      // A corrupt store must NEVER be silently overwritten by the next
+      // flush — that turns a recoverable file into total data loss.
+      // Preserve it aside for manual recovery and shout about it.
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const aside = `${DB_FILE}.corrupt-${stamp}`;
+      try {
+        if (fs.existsSync(DB_FILE)) fs.renameSync(DB_FILE, aside);
+      } catch {
+        /* best effort — the loud log below still fires */
+      }
+      console.error(
+        `[db:json] ❌ could not read db.json (${(err as Error).message}). ` +
+          `The unreadable file was preserved at ${aside} — restore from it or ` +
+          `from ${BACKUP_DIR} before adding new data. Starting with an EMPTY store.`,
+      );
     }
     this.clinics = [];
     this.users = [];
@@ -323,7 +337,11 @@ export class JsonFileDb implements Db {
         payments: this.payments,
         auditLogs: this.auditLogs,
       };
-      fs.writeFileSync(DB_FILE, JSON.stringify(shape, null, 2), "utf8");
+      // Atomic write: serialize to a temp file, then rename over db.json.
+      // A crash mid-write can never leave a truncated store behind.
+      const tmp = `${DB_FILE}.tmp-${process.pid}`;
+      fs.writeFileSync(tmp, JSON.stringify(shape, null, 2), "utf8");
+      fs.renameSync(tmp, DB_FILE);
     } catch (err) {
       console.error("[db:json] failed to write db.json:", (err as Error).message);
     }
@@ -473,6 +491,14 @@ export class JsonFileDb implements Db {
     return this.users
       .filter((u) => u.clinicId === clinicId)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }
+
+  async deleteUser(clinicId: string, id: string): Promise<boolean> {
+    const idx = this.users.findIndex((u) => u.clinicId === clinicId && u.id === id);
+    if (idx < 0) return false;
+    this.users.splice(idx, 1);
+    this.scheduleFlush();
+    return true;
   }
 
   // ── Patients (clinic-scoped, soft-deleted excluded) ──────────────────

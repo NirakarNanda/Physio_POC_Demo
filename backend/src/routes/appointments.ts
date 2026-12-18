@@ -1,18 +1,14 @@
 import { Router } from "express";
+import { asyncHandler } from "../lib/asyncHandler";
 import { getDb } from "../db";
 import { sessionClinicId } from "../middleware/auth";
+import { istDateKey, istMonthKey } from "../lib/dates";
 import { isAppointmentStatus } from "../types";
 
 export const appointmentsRouter = Router();
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-
-function localDateKey(d: Date = new Date()): string {
-  const m = String(d.getMonth() + 1).padStart(2, "0");
-  const day = String(d.getDate()).padStart(2, "0");
-  return `${d.getFullYear()}-${m}-${day}`;
-}
 
 function isRealDate(s: string): boolean {
   if (!DATE_RE.test(s)) return false;
@@ -22,13 +18,13 @@ function isRealDate(s: string): boolean {
 }
 
 // GET /api/appointments/today -> 200 {appointments:[{id, patientName, time, treatment, status, fee}]}
-appointmentsRouter.get("/today", async (req, res) => {
+appointmentsRouter.get("/today", asyncHandler(async (req, res) => {
   const clinicId = sessionClinicId(req);
   if (!clinicId) {
     res.status(403).json({ ok: false, message: "No clinic on this session" });
     return;
   }
-  const today = localDateKey();
+  const today = istDateKey();
   const all = await getDb().getAppointments(clinicId);
   const appointments = all
     .filter((a) => a.date === today)
@@ -42,11 +38,11 @@ appointmentsRouter.get("/today", async (req, res) => {
       fee: a.fee,
     }));
   res.json({ appointments });
-});
+}));
 
 // POST /api/appointments -> 201 {appointment}
 // Body: { patientId?, patientName?, date (yyyy-mm-dd), time (HH:MM), treatment?, fee? }
-appointmentsRouter.post("/", async (req, res) => {
+appointmentsRouter.post("/", asyncHandler(async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const date = typeof body.date === "string" ? body.date : "";
   const time = typeof body.time === "string" ? body.time : "";
@@ -67,7 +63,7 @@ appointmentsRouter.post("/", async (req, res) => {
     return;
   }
   let patientId = typeof body.patientId === "string" ? body.patientId : "";
-  let patientName = typeof body.patientName === "string" ? body.patientName.trim() : "";
+  let patientName = typeof body.patientName === "string" ? body.patientName.trim().slice(0, 120) : "";
 
   if (patientId) {
     const patient = await db.getPatientById(clinicId, patientId);
@@ -84,11 +80,11 @@ appointmentsRouter.post("/", async (req, res) => {
 
   const treatment =
     typeof body.treatment === "string" && body.treatment.trim()
-      ? body.treatment.trim()
+      ? body.treatment.trim().slice(0, 120)
       : "General Checkup";
   const feeRaw = body.fee === undefined || body.fee === "" ? 500 : Number(body.fee);
-  if (!Number.isFinite(feeRaw) || feeRaw < 0) {
-    res.status(400).json({ ok: false, message: "fee must be a non-negative number" });
+  if (!Number.isFinite(feeRaw) || feeRaw < 0 || feeRaw > 1_000_000) {
+    res.status(400).json({ ok: false, message: "fee must be a non-negative number (max ₹10,00,000)" });
     return;
   }
 
@@ -102,10 +98,10 @@ appointmentsRouter.post("/", async (req, res) => {
     status: "scheduled",
   });
   res.status(201).json({ appointment });
-});
+}));
 
 // PATCH /api/appointments/:id -> 200 {appointment}; body {status}
-appointmentsRouter.patch("/:id", async (req, res) => {
+appointmentsRouter.patch("/:id", asyncHandler(async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   if (!isAppointmentStatus(body.status)) {
     res.status(400).json({ ok: false, message: "status must be scheduled|completed|cancelled" });
@@ -122,11 +118,11 @@ appointmentsRouter.patch("/:id", async (req, res) => {
     return;
   }
   res.json({ appointment: updated });
-});
+}));
 
 // GET /api/appointments?from=yyyy-MM-dd&to=yyyy-MM-dd -> 200 {appointments}
 // Full appointment list (for exports); optional inclusive date range.
-appointmentsRouter.get("/", async (req, res) => {
+appointmentsRouter.get("/", asyncHandler(async (req, res) => {
   const from = typeof req.query.from === "string" ? req.query.from.trim() : "";
   const to = typeof req.query.to === "string" ? req.query.to.trim() : "";
   if (from && !isRealDate(from)) {
@@ -147,13 +143,14 @@ appointmentsRouter.get("/", async (req, res) => {
     (a) => (!from || a.date >= from) && (!to || a.date <= to),
   );
   res.json({ appointments });
-});
+}));
 
 // GET /api/appointments/revenue?month=yyyy-MM -> 200 {total, count}
-// Total ₹ collected in the month: sum of fees for non-cancelled appointments.
-appointmentsRouter.get("/revenue", async (req, res) => {
+// Total ₹ collected in the month: sum of fees for COMPLETED appointments
+// only — a scheduled (future/unpaid) visit is not revenue yet.
+appointmentsRouter.get("/revenue", asyncHandler(async (req, res) => {
   const raw = typeof req.query.month === "string" ? req.query.month.trim() : "";
-  const month = raw || localDateKey().slice(0, 7);
+  const month = raw || istMonthKey();
   if (!/^\d{4}-\d{2}$/.test(month)) {
     res.status(400).json({ ok: false, message: "month must be yyyy-MM" });
     return;
@@ -164,7 +161,7 @@ appointmentsRouter.get("/revenue", async (req, res) => {
     return;
   }
   const all = await getDb().getAppointments(clinicId);
-  const inMonth = all.filter((a) => a.date.startsWith(month) && a.status !== "cancelled");
+  const inMonth = all.filter((a) => a.date.startsWith(month) && a.status === "completed");
   const total = inMonth.reduce((sum, a) => sum + (Number.isFinite(a.fee) ? a.fee : 0), 0);
   res.json({ total, count: inMonth.length });
-});
+}));

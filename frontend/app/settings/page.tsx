@@ -197,6 +197,8 @@ function Team() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [removingId, setRemovingId] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -237,6 +239,20 @@ function Team() {
     }
   };
 
+  const remove = async (u: ClinicUser) => {
+    setRemovingId(u.id);
+    try {
+      await api.deleteUser(u.id);
+      setUsers((list) => list.filter((x) => x.id !== u.id));
+      setConfirmRemoveId(null);
+      toast(`${u.name}'s login has been removed.`, "success");
+    } catch (err) {
+      toast(err instanceof Error ? err.message : "Couldn't remove the assistant.", "error");
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
   return (
     <Section
       kicker="Team"
@@ -253,9 +269,40 @@ function Team() {
                 <p className="text-[15px] font-semibold">{u.name}</p>
                 <p className="text-[12.5px] text-ink/50 dark:text-white/45">{u.email}{u.phone ? ` · ${u.phone}` : ""}</p>
               </div>
-              <span className={`glass-pill rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-[0.1em] ${u.role === "owner" ? "bg-[#dcebe8]/70 text-[#2f5d55] dark:bg-mint-500/15 dark:text-mint-200" : "bg-white/50 text-ink/60 dark:bg-white/[0.06] dark:text-white/60"}`}>
-                {u.role === "owner" ? "Owner" : "Assistant"}
-              </span>
+              <div className="flex items-center gap-2">
+                <span className={`glass-pill rounded-full px-3 py-1 text-[11px] font-bold uppercase tracking-[0.1em] ${u.role === "owner" ? "bg-[#dcebe8]/70 text-[#2f5d55] dark:bg-mint-500/15 dark:text-mint-200" : "bg-white/50 text-ink/60 dark:bg-white/[0.06] dark:text-white/60"}`}>
+                  {u.role === "owner" ? "Owner" : "Assistant"}
+                </span>
+                {u.role !== "owner" &&
+                  (confirmRemoveId === u.id ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={removingId === u.id}
+                        onClick={() => remove(u)}
+                        className="rounded-full bg-red-700 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-white transition-opacity disabled:opacity-60"
+                      >
+                        {removingId === u.id ? "Removing…" : "Confirm remove"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={removingId === u.id}
+                        onClick={() => setConfirmRemoveId(null)}
+                        className="rounded-full border border-ink/15 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-ink/60 transition-opacity disabled:opacity-60 dark:border-white/15 dark:text-white/60"
+                      >
+                        Keep
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRemoveId(u.id)}
+                      className="rounded-full border border-red-900/20 px-3.5 py-1.5 text-[11px] font-bold uppercase tracking-[0.08em] text-red-800 transition-colors hover:bg-red-50 dark:border-red-400/25 dark:text-red-200 dark:hover:bg-red-950/40"
+                    >
+                      Remove
+                    </button>
+                  ))}
+              </div>
             </li>
           ))}
           {users.length === 0 && (

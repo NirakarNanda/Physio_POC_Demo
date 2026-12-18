@@ -29,6 +29,23 @@ function appsScriptUrl(): string {
   return (process.env.APPS_SCRIPT_URL ?? "").trim();
 }
 
+/**
+ * Neutralize spreadsheet formula injection: a cell value starting with
+ * =, +, - or @ is executed as a formula by Google Sheets (a patient named
+ * "=IMPORTDATA(...)" would run in Nirakar's sheet). Prefixing with an
+ * apostrophe forces text. Applied to every free-text field we send.
+ */
+function sheetSafe(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+}
+
+function sheetSafeRecord<T extends Record<string, unknown>>(rec: T): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(rec)) out[k] = sheetSafe(v);
+  return out as T;
+}
+
 /** True when the registry is wired up (APPS_SCRIPT_URL set). */
 export function isSheetsConfigured(): boolean {
   return appsScriptUrl().length > 0;
@@ -63,7 +80,7 @@ async function postJson(payload: Record<string, unknown>): Promise<unknown> {
 }
 
 function rowPayload(clinic: Clinic): Record<string, unknown> {
-  return {
+  return sheetSafeRecord({
     clinicId: clinic.id,
     clinicName: clinic.name,
     doctorName: clinic.doctorName,
@@ -75,7 +92,7 @@ function rowPayload(clinic: Clinic): Record<string, unknown> {
     status: clinic.planStatus,
     createdAt: clinic.createdAt,
     notes: "",
-  };
+  });
 }
 
 /** Append a clinic row (status "pending" at signup). Returns the sheet row id, if any. */
@@ -159,7 +176,7 @@ export async function pushPatientToSheet(
   const report = patient.ptReport ?? {};
   const res = await postJson({
     action: "upsertPatient",
-    patient: {
+    patient: sheetSafeRecord({
       patientId: patient.id,
       clinicId: clinic.id,
       clinicName: clinic.name,
@@ -181,7 +198,7 @@ export async function pushPatientToSheet(
       createdAt: patient.createdAt,
       updatedAt: patient.updatedAt,
       syncedAt: new Date().toISOString(),
-    },
+    }),
   });
   return sheetResult(res, `patient sync ${patient.id}`);
 }
