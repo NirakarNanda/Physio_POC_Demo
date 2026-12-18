@@ -320,6 +320,14 @@ export default function LandingPage() {
         © 2026 MoveWell Physiotherapy Studio · Designed &amp; built by Nirakar
         Nanda
         {" · "}
+        <Link href="/terms" className="underline decoration-[#23403d]/25 underline-offset-4 transition-colors hover:text-[#23403d] hover:decoration-[#23403d] dark:decoration-white/25 dark:hover:text-white dark:hover:decoration-white">
+          Terms
+        </Link>
+        {" · "}
+        <Link href="/privacy" className="underline decoration-[#23403d]/25 underline-offset-4 transition-colors hover:text-[#23403d] hover:decoration-[#23403d] dark:decoration-white/25 dark:hover:text-white dark:hover:decoration-white">
+          Privacy Policy
+        </Link>
+        {" · "}
         <Link href="/admin/login" className="underline decoration-[#23403d]/25 underline-offset-4 transition-colors hover:text-[#23403d] hover:decoration-[#23403d] dark:decoration-white/25 dark:hover:text-white dark:hover:decoration-white">
           Developer login
         </Link>

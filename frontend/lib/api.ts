@@ -117,6 +117,8 @@ export interface Clinic {
   };
   sheetRowId?: string;
   isDemo?: boolean;
+  trialWarningSentAt?: string;
+  trialExpiredEmailSentAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -133,6 +135,8 @@ export interface ClinicUser {
 export interface AdminClinic extends Clinic {
   patientCount: number;
   sheetStatus: "synced" | "not synced";
+  /** Owner email confirmed via verification link (non-blocking flag). */
+  ownerEmailVerified: boolean;
 }
 
 export interface ClinicOverview {
@@ -201,6 +205,21 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
+  // Account recovery — forgot always succeeds (no account enumeration).
+  forgotPassword: (email: string) =>
+    request<{ ok: boolean; message: string }>("/api/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (token: string, newPassword: string) =>
+    request<{ ok: boolean; message: string }>("/api/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token, newPassword }),
+    }),
+  verifyEmail: (token: string) =>
+    request<{ ok: boolean; message: string }>(
+      `/api/auth/verify-email?token=${encodeURIComponent(token)}`,
+    ),
 
   getMyClinic: () => request<{ clinic: Clinic }>("/api/clinics/me"),
   updateMyClinic: (payload: Record<string, unknown>) =>

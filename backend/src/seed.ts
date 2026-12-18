@@ -9,9 +9,16 @@ dotenv.config();
 
 // Seed script: creates the demo doctor account and ~12 realistic physio
 // patients. Works in BOTH modes (Atlas and offline JSON-file fallback).
+// LOCAL DEMO ONLY — never run the seed against a production database:
+// the demo clinic is isolated (isDemo) but production should not carry it.
 
-const DOCTOR_EMAIL = (process.env.ADMIN_EMAIL ?? "doctor@movewell.physio").trim() || "doctor@movewell.physio";
-// Demo clinic password — its own env, NOT ADMIN_PASSWORD (that is the developer login password now). Defaults to demo1234 when unset.
+// Demo clinic credentials come from backend/.env (DEMO_DOCTOR_EMAIL /
+// DEMO_DOCTOR_PASSWORD). Defaults keep the local demo working out of the
+// box; they are not published anywhere user-facing.
+const DOCTOR_EMAIL =
+  (process.env.DEMO_DOCTOR_EMAIL ?? process.env.ADMIN_EMAIL ?? "doctor@movewell.physio").trim() ||
+  "doctor@movewell.physio";
+// Demo clinic password — its own env, NOT ADMIN_PASSWORD (that is the developer login password now).
 const DOCTOR_PASSWORD = (process.env.DEMO_DOCTOR_PASSWORD ?? "demo1234").trim() || "demo1234";
 const DOCTOR_NAME = "Dr. Arjun Rao";
 
@@ -209,6 +216,7 @@ async function main(): Promise<void> {
     phone: "919876543210",
     passwordHash,
     role: "owner",
+    emailVerified: true, // local demo account — nothing to verify
     createdAt: now,
     updatedAt: now,
   });

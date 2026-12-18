@@ -14,6 +14,7 @@ import type {
   Payment,
   UpdateClinicInput,
   UpdatePatientInput,
+  UpdateUserInput,
   User,
 } from "../types";
 import { DEMO_CLINIC_ID } from "../types";
@@ -67,6 +68,8 @@ const clinicSchema = new Schema<Clinic>(
     settings: { type: clinicSettingsSchema, required: true },
     sheetRowId: { type: String },
     isDemo: { type: Boolean, default: false },
+    trialWarningSentAt: { type: String },
+    trialExpiredEmailSentAt: { type: String },
     createdAt: { type: String, required: true },
     updatedAt: { type: String, required: true },
   },
@@ -84,6 +87,12 @@ const userSchema = new Schema<User>(
     phone: { type: String, required: true, default: "" },
     passwordHash: { type: String, required: true },
     role: { type: String, enum: ["owner", "assistant", "doctor"], required: true, default: "owner" },
+    emailVerified: { type: Boolean, default: false },
+    // SHA-256 hashes of single-use tokens (raw tokens are never stored).
+    emailVerifyTokenHash: { type: String },
+    emailVerifyExpiresAt: { type: String },
+    passwordResetTokenHash: { type: String },
+    passwordResetExpiresAt: { type: String },
     createdAt: { type: String, required: true },
     updatedAt: { type: String, required: true },
   },
@@ -91,6 +100,8 @@ const userSchema = new Schema<User>(
 );
 userSchema.index({ clinicId: 1, email: 1 });
 userSchema.index({ clinicId: 1, role: 1 });
+userSchema.index({ passwordResetTokenHash: 1 }, { sparse: true });
+userSchema.index({ emailVerifyTokenHash: 1 }, { sparse: true });
 
 const treatmentEntrySchema = new Schema(
   {
@@ -266,6 +277,10 @@ function toClinic(doc: unknown): Clinic {
     settings: toSettings(d.settings),
     sheetRowId: d.sheetRowId ? String(d.sheetRowId) : undefined,
     isDemo: d.isDemo === true,
+    trialWarningSentAt: d.trialWarningSentAt ? String(d.trialWarningSentAt) : undefined,
+    trialExpiredEmailSentAt: d.trialExpiredEmailSentAt
+      ? String(d.trialExpiredEmailSentAt)
+      : undefined,
     createdAt,
     updatedAt: String(d.updatedAt ?? createdAt),
   };
@@ -282,6 +297,15 @@ function toUser(doc: unknown): User {
     phone: String(d.phone ?? ""),
     passwordHash: String(d.passwordHash),
     role: (d.role as User["role"]) ?? "owner",
+    emailVerified: d.emailVerified === true,
+    emailVerifyTokenHash: d.emailVerifyTokenHash ? String(d.emailVerifyTokenHash) : undefined,
+    emailVerifyExpiresAt: d.emailVerifyExpiresAt ? String(d.emailVerifyExpiresAt) : undefined,
+    passwordResetTokenHash: d.passwordResetTokenHash
+      ? String(d.passwordResetTokenHash)
+      : undefined,
+    passwordResetExpiresAt: d.passwordResetExpiresAt
+      ? String(d.passwordResetExpiresAt)
+      : undefined,
     createdAt,
     updatedAt: String(d.updatedAt ?? createdAt),
   };
@@ -441,24 +465,54 @@ export class MongoDb implements Db {
 
   async upsertUser(user: User): Promise<User> {
     const now = nowIso();
+    const set: Record<string, unknown> = {
+      id: user.id,
+      clinicId: user.clinicId,
+      name: user.name,
+      email: user.email.toLowerCase(),
+      phone: storePhone(user.phone ?? ""),
+      passwordHash: user.passwordHash,
+      role: user.role ?? "owner",
+      updatedAt: now,
+    };
+    // Only touch verification state when the caller carries it (seed /
+    // first-launch set it true; change-password spreads the stored user).
+    if (user.emailVerified !== undefined) set.emailVerified = user.emailVerified;
     await UserModel.updateOne(
       { email: user.email.toLowerCase() },
       {
-        $set: {
-          id: user.id,
-          clinicId: user.clinicId,
-          name: user.name,
-          email: user.email.toLowerCase(),
-          phone: storePhone(user.phone ?? ""),
-          passwordHash: user.passwordHash,
-          role: user.role ?? "owner",
-          updatedAt: now,
-        },
+        $set: set,
         $setOnInsert: { createdAt: user.createdAt || now },
       },
       { upsert: true },
     );
     return { ...user, updatedAt: now };
+  }
+
+  async updateUser(id: string, patch: UpdateUserInput): Promise<User | null> {
+    // `undefined` in the patch means "clear this field" (token redemption).
+    const set: Record<string, unknown> = { updatedAt: nowIso() };
+    const unset: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) unset[key] = "";
+      else set[key] = value;
+    }
+    const update: Record<string, unknown> = { $set: set };
+    if (Object.keys(unset).length > 0) update.$unset = unset;
+    const doc = await UserModel.findOneAndUpdate({ id }, update, { new: true }).lean();
+    return doc ? toUser(doc) : null;
+  }
+
+  async getUserByPasswordResetTokenHash(hash: string): Promise<User | null> {
+    if (!hash) return null;
+    const doc = await UserModel.findOne({ passwordResetTokenHash: hash }).lean();
+    return doc ? toUser(doc) : null;
+  }
+
+  async getUserByEmailVerifyTokenHash(hash: string): Promise<User | null> {
+    if (!hash) return null;
+    const doc = await UserModel.findOne({ emailVerifyTokenHash: hash }).lean();
+    return doc ? toUser(doc) : null;
   }
 
   async listUsers(clinicId: string): Promise<User[]> {

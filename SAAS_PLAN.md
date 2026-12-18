@@ -368,6 +368,51 @@ headless smoke pass: signup → login → create patient → book → complete �
 as a second clinic, proving no cross-clinic leakage (create in clinic A, assert invisible
 to clinic B). The PT report keeps its 1-page-A4 check (headless print-to-PDF).
 
+### Launch blockers — BUILT 2026-12-18 (user-approved)
+
+Four gaps from the completeness audit, closed in one pass:
+
+1. **Password reset + email verification.** `POST /api/auth/forgot-password`
+   (always 200, no enumeration) → single-use token (SHA-256 hash + 1h expiry on
+   the user record) emailed via the nodemailer mailer; `POST /api/auth/reset-password`
+   redeems it, clears the hash and destroys the user's existing sessions
+   (shared in-memory session store, `lib/sessionStore.ts`). Signup sends a
+   verification email (24h token); `GET /api/auth/verify-email` marks
+   `emailVerified`. **Non-blocking by design** — login/approval never depend on
+   it; the developer dashboard shows verified/unverified so Nirakar sees it
+   before approving. Recovery endpoints rate-limited (10/15 min/IP). With
+   `MAIL_*` unset, reset/verify links are logged server-side (dev flow works).
+   Frontend: `/forgot-password`, `/reset-password`, `/verify-email`, "Forgot
+   password?" on Clinic Login.
+2. **Demo account isolated.** `isDemo` already existed (seed + desktop
+   first-launch); now the demo clinic is excluded from
+   `GET /api/public/clinics` and rejected by `POST /api/public/book`, labelled
+   DEMO in the developer dashboard, and its credentials are removed from the
+   README and the login page (they live in `backend/.env` `DEMO_DOCTOR_EMAIL` /
+   `DEMO_DOCTOR_PASSWORD`; never seed production). Demo login still works
+   locally. This answers open question F2: the demo stays, but isolated and
+   unpublished.
+3. **Onboarding emails.** Signup confirmation ("registration received"),
+   approval email (trial started, sign-in link, complete-your-profile first
+   step) from both the dashboard approve path and sheet-sync approval, and a
+   daily in-process trial check (`lib/trialReminders.ts`, unref'd interval):
+   warning at ≤3 days left and a lapsed-trial email, each once, tracked via
+   `trialWarningSentAt` / `trialExpiredEmailSentAt` (only stamped when the
+   email actually sends, so configuring `MAIL_*` later still delivers).
+   All best-effort — mail down never fails signup/approval/boot.
+4. **Terms + Privacy Policy.** `/terms` and `/privacy`, tailored to this
+   product (7-day trial, Basic ₹399/mo, manual UPI, read-only on expiry,
+   clinic owns patient data, clinic = Data Fiduciary / MoveWell = Data
+   Processor under the DPDP Act 2023, consent by the clinic, retention +
+   deletion on cancellation, security measures). Footer links on the landing;
+   "By registering you agree…" line on signup. Contact email is a placeholder
+   (`support@movewell.example`) — replace before real launch, and get the text
+   reviewed.
+
+Still open from the audit: deployment (hosting + env), Apps Script live
+deploy, Razorpay (Phase 2), appointments calendar page, tests/CI, login
+rate-limiting.
+
 ---
 
 ## F. Open questions for the user (3)
@@ -377,9 +422,9 @@ to clinic B). The PT report keeps its 1-page-A4 check (headless print-to-PDF).
    approves via the developer dashboard or the sheet. Approval starts the 7-day trial.
    Plus a new requirement the same day: a developer dashboard for checking all clinic
    details (see §C5).**
-2. **Should the demo doctor and demo patients stay?** The seeded demo clinic
-   (`doctor@movewell.physio` / `demo1234`, 12 demo patients) would remain as a public
-   demo alongside real clinics. Keep it as-is, or remove the demo login once real
-   signups open?
+2. **DECIDED 2026-12-18: demo stays, isolated.** The seeded demo clinic remains
+   for local exploration but is marked `isDemo`, excluded from public booking,
+   labelled DEMO in the developer dashboard, and its credentials are unpublished
+   (backend/.env `DEMO_*` only; never seed production). See "Launch blockers".
 3. **DECIDED 2026-12-11: Trial 7 days free, Basic ₹399/mo only — no Pro tier in v1.**
    Payment stays manual (UPI to you, you flip the plan); Razorpay is Phase 2.**

@@ -7,6 +7,8 @@ import fs from "fs";
 import path from "path";
 import { SESSION_COOKIE_NAME } from "./config";
 import { getDb, getDbMode, initDb } from "./db";
+import { sessionStore } from "./lib/sessionStore";
+import { startTrialReminderJob } from "./lib/trialReminders";
 import { requireAuth, requireClinic } from "./middleware/auth";
 import { adminConfigured, adminEmails } from "./middleware/admin";
 import { requireActiveSubscription } from "./middleware/plan";
@@ -51,6 +53,9 @@ app.use(
   session({
     name: SESSION_COOKIE_NAME,
     secret: process.env.SESSION_SECRET || "movewell-dev-secret",
+    // Shared store so password reset can invalidate a user's sessions
+    // (lib/sessionStore.ts). In-memory, single process — v1 accepted.
+    store: sessionStore,
     resave: false,
     saveUninitialized: false,
     cookie: {
@@ -154,6 +159,7 @@ async function main(): Promise<void> {
       phone: "919876543210",
       passwordHash,
       role: "owner",
+      emailVerified: true, // local demo account — nothing to verify
       createdAt: now,
       updatedAt: now,
     });
@@ -171,6 +177,8 @@ async function main(): Promise<void> {
   const server = app.listen(PORT, () => {
     console.log(`[server] listening on http://localhost:${PORT} (db mode: ${db.mode})`);
   });
+  // Daily trial-ending / trial-ended emails (best-effort, unref'd timer).
+  startTrialReminderJob();
   // EADDRINUSE: a stale server is already on this port (common on Windows
   // when a terminal was closed without stopping `npm run dev`). Print a
   // fix instead of an unhandled stack trace.

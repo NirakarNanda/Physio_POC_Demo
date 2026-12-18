@@ -15,8 +15,9 @@ import {
   logAdminAction,
   recordClinicPaymentAsAdmin,
 } from "../lib/adminService";
-import { isPaymentMethod, isPlan, isPlanStatus } from "../types";
+import { isPaymentMethod, isPlan, isPlanStatus, type Clinic } from "../types";
 import { TRIAL_DAYS } from "../lib/plans";
+import { sendApprovalEmail } from "../lib/mailer";
 
 export const adminRouter = Router();
 
@@ -40,7 +41,28 @@ async function mirrorToSheet(clinic: Parameters<typeof updateClinicRow>[0]): Pro
   await updateClinicRow(clinic);
 }
 
-// GET /api/admin/clinics -> 200 {clinics:[{...clinic, patientCount, sheetStatus}]}
+/** Approval email — best-effort, never blocks the approval itself. */
+async function emailApproval(clinic: Clinic): Promise<void> {
+  try {
+    await sendApprovalEmail({
+      to: clinic.email,
+      clinicName: clinic.name,
+      doctorName: clinic.doctorName,
+      trialEndsAt: clinic.trialEndsAt,
+    });
+  } catch (err) {
+    console.error("[admin] approval email failed (approval unaffected):", (err as Error).message);
+  }
+}
+
+/** Owner email-verification state for the dashboard (non-blocking flag —
+ *  shown so Nirakar can see it before approving). */
+async function ownerEmailVerified(clinic: Clinic): Promise<boolean> {
+  const owner = await getDb().getUserByEmail(clinic.email);
+  return owner?.emailVerified === true;
+}
+
+// GET /api/admin/clinics -> 200 {clinics:[{...clinic, patientCount, sheetStatus, ownerEmailVerified}]}
 // Pending clinics first, then newest.
 adminRouter.get("/clinics", async (_req, res) => {
   const db = getDb();
@@ -50,6 +72,7 @@ adminRouter.get("/clinics", async (_req, res) => {
       ...c,
       patientCount: await db.countPatients(c.id),
       sheetStatus: c.sheetRowId ? "synced" : "not synced",
+      ownerEmailVerified: await ownerEmailVerified(c),
     })),
   );
   withCounts.sort((a, b) => {
@@ -72,6 +95,7 @@ adminRouter.get("/clinics/:id", async (req, res) => {
       ...clinic,
       patientCount: await db.countPatients(clinic.id),
       sheetStatus: clinic.sheetRowId ? "synced" : "not synced",
+      ownerEmailVerified: await ownerEmailVerified(clinic),
     },
   });
 });
@@ -188,6 +212,8 @@ adminRouter.post("/clinics/:id/approve", async (req, res) => {
   await logAdminAction(db, adminCtx(req), clinic.id, "clinic.approved");
   // Mirror the approval back to the sheet (best-effort).
   await mirrorToSheet(updated);
+  // Tell the clinic — no more silent onboarding (best-effort).
+  await emailApproval(updated);
   res.json({ clinic: updated });
 });
 
@@ -254,10 +280,14 @@ adminRouter.get("/registry-sync", async (req, res) => {
       patch.plan = row.plan;
     }
     if (Object.keys(patch).length > 0) {
-      await db.updateClinic(clinic.id, patch);
+      const updatedClinic = await db.updateClinic(clinic.id, patch);
       updated++;
       if (patch.planStatus === "active") {
         await logAdminAction(db, ctx, clinic.id, "clinic.approved");
+        // Sheet approval notifies the clinic exactly like dashboard approval.
+        if (updatedClinic && clinic.planStatus === "pending") {
+          await emailApproval(updatedClinic);
+        }
       } else if (patch.plan) {
         await logAdminAction(db, ctx, clinic.id, "plan.changed");
       }

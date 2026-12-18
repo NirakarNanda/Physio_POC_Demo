@@ -66,7 +66,9 @@ One document per clinic. This is the tenant root — everything else hangs off i
 | `subscriptionEndsAt` | string (ISO)? | Set when Nirakar activates Basic |
 | `settings` | object | Per-clinic settings (see below) |
 | `sheetRowId` | string? | Row in Nirakar's registry sheet (audit link); null if sheet write failed |
-| `isDemo` | boolean | `true` only for the seeded demo clinic |
+| `isDemo` | boolean | `true` only for the seeded demo clinic. Demo is excluded from public booking (`GET /api/public/clinics`, `POST /api/public/book`) and labelled DEMO in the developer dashboard |
+| `trialWarningSentAt` | string (ISO)? | Set when the "trial ending soon" email was actually sent (daily reminder job; prevents repeats). Unset while mail is unconfigured, so the warning still goes out once `MAIL_*` is set |
+| `trialExpiredEmailSentAt` | string (ISO)? | Set when the "trial ended" email was actually sent (same job, same rule) |
 | `createdAt` / `updatedAt` | string (ISO) | |
 
 **`settings` (embedded in `clinics`):**
@@ -126,9 +128,14 @@ password. In practice the assistant is the one feeding the data day to day.
 | `phone` | string | |
 | `passwordHash` | string | bcrypt, 10 rounds. Never returned by any API |
 | `role` | `"owner" \| "assistant"` | `owner` = the doctor who signed up (full access in the clinic). `assistant` = staff who feed data. Reserved for later: `"doctor"` (additional doctors) |
+| `emailVerified` | boolean? | Owner email confirmed via the verification link. **Non-blocking**: login and approval never depend on it; shown in the developer dashboard. `true` for the local demo user, `false` from signup until verified |
+| `emailVerifyTokenHash` | string? | SHA-256 hex of the single-use verification token (raw token only in the emailed link). Cleared on redemption |
+| `emailVerifyExpiresAt` | string (ISO)? | Verification token expiry (24h from issue) |
+| `passwordResetTokenHash` | string? | SHA-256 hex of the single-use password-reset token. Cleared on redemption; reset also destroys the user's existing sessions |
+| `passwordResetExpiresAt` | string (ISO)? | Reset token expiry (1h from issue) |
 | `createdAt` / `updatedAt` | string (ISO) | |
 
-**Indexes:** `{ email: 1 }` unique · `{ clinicId: 1, email: 1 }` · `{ clinicId: 1, role: 1 }`
+**Indexes:** `{ email: 1 }` unique · `{ clinicId: 1, email: 1 }` · `{ clinicId: 1, role: 1 }` · `{ passwordResetTokenHash: 1 }` sparse · `{ emailVerifyTokenHash: 1 }` sparse
 
 **Adding an assistant:** the owner adds assistants from Settings → Team
 (`POST /api/clinics/users`, owner-only): name, email, password ≥ 8 chars, role

@@ -1,16 +1,44 @@
 import bcrypt from "bcrypt";
 import { randomUUID } from "crypto";
 import { Router } from "express";
+import { rateLimit } from "express-rate-limit";
 import { SESSION_COOKIE_NAME } from "../config";
 import { getDb } from "../db";
 import { requireAuth, type SessionUser } from "../middleware/auth";
 import { appendClinicRow } from "../lib/sheets";
+import {
+  sendPasswordResetEmail,
+  sendSignupConfirmationEmail,
+  sendVerificationEmail,
+} from "../lib/mailer";
+import { destroySessionsForUser } from "../lib/sessionStore";
+import {
+  EMAIL_VERIFY_TTL_MS,
+  PASSWORD_RESET_TTL_MS,
+  hashToken,
+  isExpired,
+  newToken,
+  tokenExpiry,
+} from "../lib/tokens";
 import { isReadOnly, syncPlanStatusIfNeeded, trialDaysLeft } from "../lib/plans";
 import { normalizeIndianPhone } from "../lib/phones";
 import { slugify } from "../lib/clinicDefaults";
 import type { Clinic } from "../types";
 
 export const authRouter = Router();
+
+// Account-recovery endpoints are public — rate-limit per IP so they can't
+// be used to spam inboxes or grind tokens.
+const recoveryLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: {
+    ok: false,
+    message: "Too many attempts — please wait a few minutes and try again.",
+  },
+});
 
 /** Public clinic summary returned by /me (and after login). */
 export interface ClinicSummary {
@@ -127,6 +155,9 @@ authRouter.post("/signup", async (req, res) => {
     });
     const passwordHash = await bcrypt.hash(password, 10);
     const now = new Date().toISOString();
+    // Email verification token (hash stored, raw token emailed). Login and
+    // approval never depend on it — it is shown in the developer dashboard.
+    const verifyToken = newToken();
     await db.createUser({
       id: randomUUID(),
       clinicId: clinic.id,
@@ -135,9 +166,23 @@ authRouter.post("/signup", async (req, res) => {
       phone,
       passwordHash,
       role: "owner",
+      emailVerified: false,
+      emailVerifyTokenHash: hashToken(verifyToken),
+      emailVerifyExpiresAt: tokenExpiry(EMAIL_VERIFY_TTL_MS),
       createdAt: now,
       updatedAt: now,
     });
+
+    // Onboarding emails — best-effort, never fail signup (mailer never
+    // throws; with MAIL_* unset the verify link is logged server-side).
+    // Wrapped anyway: a mail hiccup must not roll back a registration.
+    try {
+      const emailBase = { to: email, clinicName: clinic.name, doctorName };
+      await sendSignupConfirmationEmail(emailBase);
+      await sendVerificationEmail({ ...emailBase, token: verifyToken });
+    } catch (err) {
+      console.error("[auth] onboarding email failed (signup unaffected):", (err as Error).message);
+    }
   } catch (err) {
     // Roll back the clinic so a half-created signup can't block a retry.
     if (clinic) {
@@ -273,6 +318,97 @@ authRouter.post("/change-password", requireAuth, async (req, res) => {
   const passwordHash = await bcrypt.hash(newPassword, 10);
   await db.upsertUser({ ...user, passwordHash });
   res.json({ ok: true });
+});
+
+// POST /api/auth/forgot-password {email} -> always 200 (no enumeration).
+// If the account exists, a single-use reset token (SHA-256 hash + 1h
+// expiry on the user record) is emailed; with MAIL_* unset the link is
+// logged server-side so the dev flow still works.
+authRouter.post("/forgot-password", recoveryLimiter, async (req, res) => {
+  const email =
+    typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
+  const generic = {
+    ok: true,
+    message:
+      "If that email is registered with MoveWell, a password reset link is on its way. It works once and expires in 1 hour.",
+  };
+  if (!isEmail(email)) {
+    res.json(generic);
+    return;
+  }
+  try {
+    const db = getDb();
+    const user = await db.getUserByEmail(email);
+    if (user) {
+      const token = newToken();
+      await db.updateUser(user.id, {
+        passwordResetTokenHash: hashToken(token),
+        passwordResetExpiresAt: tokenExpiry(PASSWORD_RESET_TTL_MS),
+      });
+      await sendPasswordResetEmail({ to: user.email, name: user.name, token });
+    }
+  } catch (err) {
+    // Still answer generically — a 500 here would leak account existence.
+    console.error("[auth] forgot-password failed:", (err as Error).message);
+  }
+  res.json(generic);
+});
+
+// POST /api/auth/reset-password {token, newPassword} -> 200 {ok:true}
+// Single-use: the token hash is cleared on redemption, and every existing
+// session for the user is destroyed (whoever held the old password is
+// logged out everywhere).
+authRouter.post("/reset-password", recoveryLimiter, async (req, res) => {
+  const token = typeof req.body?.token === "string" ? req.body.token.trim() : "";
+  const newPassword =
+    typeof req.body?.newPassword === "string" ? req.body.newPassword : "";
+  if (!token) {
+    res.status(400).json({ ok: false, message: "This reset link is invalid or has expired. Request a new one." });
+    return;
+  }
+  if (newPassword.length < 8) {
+    res.status(400).json({ ok: false, message: "Password must be at least 8 characters" });
+    return;
+  }
+  const db = getDb();
+  const user = await db.getUserByPasswordResetTokenHash(hashToken(token));
+  if (!user || isExpired(user.passwordResetExpiresAt)) {
+    res.status(400).json({ ok: false, message: "This reset link is invalid or has expired. Request a new one." });
+    return;
+  }
+  const passwordHash = await bcrypt.hash(newPassword, 10);
+  await db.updateUser(user.id, {
+    passwordHash,
+    passwordResetTokenHash: undefined,
+    passwordResetExpiresAt: undefined,
+  });
+  const killed = await destroySessionsForUser(user.id);
+  console.log(`[auth] password reset for ${user.email} (${killed} session(s) invalidated)`);
+  res.json({ ok: true, message: "Password updated — sign in with your new password." });
+});
+
+// GET /api/auth/verify-email?token=... -> 200 {ok:true}
+// Marks the owner's email verified. NON-BLOCKING by design: login and
+// approval never check this flag.
+authRouter.get("/verify-email", recoveryLimiter, async (req, res) => {
+  const token = typeof req.query.token === "string" ? req.query.token.trim() : "";
+  if (!token) {
+    res.status(400).json({ ok: false, message: "This verification link is invalid or has expired." });
+    return;
+  }
+  const db = getDb();
+  const user = await db.getUserByEmailVerifyTokenHash(hashToken(token));
+  if (!user || isExpired(user.emailVerifyExpiresAt)) {
+    res.status(400).json({ ok: false, message: "This verification link is invalid or has expired." });
+    return;
+  }
+  await db.updateUser(user.id, {
+    emailVerified: true,
+    emailVerifyTokenHash: undefined,
+    emailVerifyExpiresAt: undefined,
+  });
+  console.log(`[auth] email verified for ${user.email}`);
+  res.json({ ok: true, message: "Email confirmed — thank you." });
 });
 
 // POST /api/auth/logout -> 200 {ok:true} (destroys session)

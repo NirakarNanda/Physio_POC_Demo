@@ -15,6 +15,7 @@ import type {
   Payment,
   UpdateClinicInput,
   UpdatePatientInput,
+  UpdateUserInput,
   User,
 } from "../types";
 import { DEMO_CLINIC_ID } from "../types";
@@ -156,6 +157,10 @@ function toClinic(raw: Record<string, unknown>): Clinic {
     ),
     sheetRowId: raw.sheetRowId ? String(raw.sheetRowId) : undefined,
     isDemo: raw.isDemo === true,
+    trialWarningSentAt: raw.trialWarningSentAt ? String(raw.trialWarningSentAt) : undefined,
+    trialExpiredEmailSentAt: raw.trialExpiredEmailSentAt
+      ? String(raw.trialExpiredEmailSentAt)
+      : undefined,
     createdAt,
     updatedAt: String(raw.updatedAt ?? createdAt),
   };
@@ -172,6 +177,15 @@ function toUser(raw: Record<string, unknown>): User {
     phone: String(raw.phone ?? ""),
     passwordHash: String(raw.passwordHash ?? ""),
     role: (raw.role as User["role"]) ?? "owner",
+    emailVerified: raw.emailVerified === true,
+    emailVerifyTokenHash: raw.emailVerifyTokenHash ? String(raw.emailVerifyTokenHash) : undefined,
+    emailVerifyExpiresAt: raw.emailVerifyExpiresAt ? String(raw.emailVerifyExpiresAt) : undefined,
+    passwordResetTokenHash: raw.passwordResetTokenHash
+      ? String(raw.passwordResetTokenHash)
+      : undefined,
+    passwordResetExpiresAt: raw.passwordResetExpiresAt
+      ? String(raw.passwordResetExpiresAt)
+      : undefined,
     createdAt,
     updatedAt: String(raw.updatedAt ?? createdAt),
   };
@@ -432,6 +446,27 @@ export class JsonFileDb implements Db {
     else this.users.push(stored);
     this.scheduleFlush();
     return stored;
+  }
+
+  async updateUser(id: string, patch: UpdateUserInput): Promise<User | null> {
+    const idx = this.users.findIndex((u) => u.id === id);
+    if (idx < 0) return null;
+    // Spread keeps explicit `undefined` values (token clears); JSON
+    // persistence drops undefined keys on write.
+    const updated: User = { ...this.users[idx], ...patch, updatedAt: nowIso() };
+    this.users[idx] = updated;
+    this.scheduleFlush();
+    return updated;
+  }
+
+  async getUserByPasswordResetTokenHash(hash: string): Promise<User | null> {
+    if (!hash) return null;
+    return this.users.find((u) => u.passwordResetTokenHash === hash) ?? null;
+  }
+
+  async getUserByEmailVerifyTokenHash(hash: string): Promise<User | null> {
+    if (!hash) return null;
+    return this.users.find((u) => u.emailVerifyTokenHash === hash) ?? null;
   }
 
   async listUsers(clinicId: string): Promise<User[]> {

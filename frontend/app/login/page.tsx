@@ -10,9 +10,6 @@ import AmbientBackground from "@/components/AmbientBackground";
 import ThemeToggle from "@/components/theme/ThemeToggle";
 import PasswordField, { fieldInputCls, fieldLabelCls } from "@/components/PasswordField";
 
-const DEMO_EMAIL = "doctor@movewell.physio";
-const DEMO_PASSWORD = "demo1234";
-
 export default function LoginPage() {
   const { login } = useAuth();
   const rootRef = useRef<HTMLDivElement>(null);
@@ -56,12 +53,6 @@ export default function LoginPage() {
     },
     { scope: rootRef },
   );
-
-  const fillDemo = () => {
-    setEmail(DEMO_EMAIL);
-    setPassword(DEMO_PASSWORD);
-    setError("");
-  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -205,7 +196,7 @@ export default function LoginPage() {
                   autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="doctor@movewell.physio"
+                  placeholder="doctor@yourclinic.in"
                   className={fieldInputCls}
                 />
               </div>
@@ -216,6 +207,14 @@ export default function LoginPage() {
                 onChange={setPassword}
                 autoComplete="current-password"
               />
+              <p className="-mt-2 text-right text-[13px]">
+                <Link
+                  href="/forgot-password"
+                  className="font-semibold text-ink/60 underline decoration-ink/25 underline-offset-4 transition-colors hover:text-ink hover:decoration-ink dark:text-white/60 dark:decoration-white/25 dark:hover:text-white dark:hover:decoration-white"
+                >
+                  Forgot password?
+                </Link>
+              </p>
 
               {error && (
                 <div
@@ -235,27 +234,7 @@ export default function LoginPage() {
               </button>
             </form>
 
-            <div className="glass-pill mt-7 rounded-2xl bg-white/40 p-4 dark:bg-white/[0.05]">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.22em] text-ink/45 dark:text-white/40">
-                Demo clinic
-              </p>
-              <div className="mt-2 flex items-center justify-between gap-3">
-                <p className="font-mono text-[12.5px] leading-relaxed text-ink/70 dark:text-white/60">
-                  {DEMO_EMAIL}
-                  <br />
-                  {DEMO_PASSWORD}
-                </p>
-                <button
-                  type="button"
-                  onClick={fillDemo}
-                  className="shrink-0 text-[13px] font-semibold text-ink underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-ink dark:text-white/80 dark:decoration-white/30 dark:hover:decoration-white"
-                >
-                  Fill
-                </button>
-              </div>
-            </div>
-
-            <p className="mt-5 text-center text-[13px] text-ink/55 dark:text-white/50">
+            <p className="mt-6 text-center text-[13px] text-ink/55 dark:text-white/50">
               New clinic?{" "}
               <Link
                 href="/signup"

@@ -3,12 +3,15 @@
 Full-stack demo POC for a physiotherapy clinic: **Next.js frontend** + **Express/MongoDB backend**,
 session-cookie doctor auth, patient CRUD, appointments, revenue, settings.
 
-## Demo credentials
+## Local demo clinic
 
-- Email: `doctor@movewell.physio`
-- Password: `demo1234`
-
-(Seeded by `npm run seed` in `backend/`. This is a demo-only credential, not a real secret.)
+`npm run seed` (in `backend/`) creates a local demo clinic with sample
+patients so you can explore the product. The demo login credentials live in
+your own `backend/.env` (`DEMO_DOCTOR_EMAIL` / `DEMO_DOCTOR_PASSWORD`) —
+they are deliberately not published here or shown in the app. The demo
+clinic is isolated from real clinics (marked `isDemo`, excluded from public
+booking, labelled DEMO in the developer dashboard). **Never run the seed
+against a production database.**
 
 ## Quick start (demo runs offline — no Atlas needed)
 
@@ -25,12 +28,12 @@ npm install
 npm run dev
 ```
 
-Then open http://localhost:3000 — the landing page, log in at **/login** with the demo credentials,
-explore **/dashboard**, **/patients**, and **/settings**.
+Then open http://localhost:3000 — the landing page, log in at **/login** with the demo login
+from your `backend/.env`, explore **/dashboard**, **/patients**, and **/settings**.
 
 > **Login shows 401?** The demo doctor is missing from the store the server is reading.
 > Run `npm run seed` in `backend/`, then restart the server. The server prints
-> `[db] doctors=N` at startup — it must say `doctors=1`.
+> `[db] users=N` at startup — it must not say `users=0`.
 
 > **Port 5000 already in use?** A stale server is still running. In PowerShell:
 > ```powershell
@@ -47,8 +50,8 @@ explore **/dashboard**, **/patients**, and **/settings**.
   rounded card with slow Ken Burns drift and floating glass chips; practice
   marquee, six pastel practice cards with fees, doctor band, and CTA.
   Doctor Login CTA in the nav.
-- **Login** — split screen: editorial physio-clinic photo panel + "Welcome back,
-  Doctor" card (demo credentials fill button).
+- **Login** — split screen: editorial physio-clinic photo panel + "Welcome back"
+  clinic login card (owner or assistant, forgot-password flow included).
 - **Dashboard** — greeting, stat cards (today's appointments, patients, monthly
   revenue, follow-ups), today's appointment list with Complete/Cancel, weekly
   visits chart, upcoming visits strip, book-appointment modal with fee auto-fill.
@@ -81,11 +84,13 @@ desktop/    Electron shell (optional offline desktop build)
 ```bash
 # backend/.env — copy from .env.example
 MONGODB_URI=                  # empty = offline JSON-file store at ./data/db.json
-ADMIN_EMAIL=doctor@movewell.physio
+ADMIN_EMAIL=you@example.com   # developer login email (see ADMIN_EMAILS below)
 ADMIN_PASSWORD=<redacted>
+DEMO_DOCTOR_EMAIL=            # local demo clinic only (seed); never seed production
+DEMO_DOCTOR_PASSWORD=<redacted>
 SESSION_SECRET=<redacted>
 PORT=5000
-FRONTEND_URL=                 # production CORS origin; dev reflects any localhost
+FRONTEND_URL=                 # production CORS origin + base URL for email links; dev reflects any localhost
 ```
 
 If `MONGODB_URI` is set but unreachable, the server falls back to the JSON store
@@ -120,7 +125,7 @@ The POC is now a multi-clinic subscription product. Full spec: [SAAS_PLAN.md](./
 
 - `ADMIN_EMAILS` — comma-separated developer (super-admin) emails for the developer login (`/admin/login`) and `/api/admin`; falls back to `ADMIN_EMAIL`.
 - `ADMIN_PASSWORD` — developer login password (strong, backend `.env` only, never committed). Checked timing-safe; wrong credentials answer a generic 401. This is NOT the demo clinic password.
-- `DEMO_DOCTOR_PASSWORD` — demo clinic doctor password used by the seed (default `demo1234` when unset).
+- `DEMO_DOCTOR_EMAIL` / `DEMO_DOCTOR_PASSWORD` — local demo clinic login used by the seed. Credentials live only in `backend/.env`; never seed a production database.
 - `APPS_SCRIPT_URL` — Apps Script web-app `/exec` URL for the clinic registry (optional; signup works without it).
 - `REQUIRE_MONGO=true` — hosted SaaS: fail loudly at boot if Atlas is unreachable instead of silently falling back to the JSON file.
 
@@ -130,7 +135,7 @@ The POC is now a multi-clinic subscription product. Full spec: [SAAS_PLAN.md](./
 |---|---|
 | `MoveWell` / `movewell` | `frontend/components/Logo.tsx`, `frontend/app/*`, `backend/src/*`, `desktop/*` |
 | `doctor-portrait.jpg`, `physio-clinic-editorial.jpg` | `frontend/public/` |
-| `doctor@movewell.physio` | `backend/src/seed.ts`, `frontend/app/login/page.tsx`, `backend/.env.example` |
+| demo doctor email default | `backend/src/seed.ts`, `backend/.env.example` (`DEMO_DOCTOR_EMAIL`) |
 | `TREATMENTS` + `FEE_BY_TREATMENT` | `frontend/lib/api.ts`, `backend/src/routes/patients.ts`, `backend/src/seed.ts` |
 
 ## Notes

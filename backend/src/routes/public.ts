@@ -42,9 +42,12 @@ function isRealDate(s: string): boolean {
 }
 
 // GET /api/public/clinics -> active clinics only, public fields.
+// The seeded demo clinic is NEVER offered for public booking.
 // Treatment names + fees are public (they're on the landing already).
 publicRouter.get("/clinics", async (_req, res) => {
-  const clinics = (await getDb().listClinics()).filter((c) => c.planStatus === "active");
+  const clinics = (await getDb().listClinics()).filter(
+    (c) => c.planStatus === "active" && !c.isDemo,
+  );
   res.json({
     clinics: clinics.map((c) => ({
       id: c.id,
@@ -73,7 +76,7 @@ publicRouter.post("/book", bookLimiter, async (req, res) => {
   if (clinicRef) {
     clinic = (await db.getClinicById(clinicRef)) ?? (await db.getClinicBySlug(clinicRef));
   }
-  if (!clinic || clinic.planStatus !== "active") {
+  if (!clinic || clinic.planStatus !== "active" || clinic.isDemo) {
     res.status(404).json({
       ok: false,
       message: "This clinic is not accepting online bookings right now.",

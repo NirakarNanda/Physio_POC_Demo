@@ -310,6 +310,17 @@ export default function SignupPage() {
                       >
                         {busy ? "Registering…" : "Register clinic"}
                       </button>
+                      <p className="text-center text-[12.5px] leading-relaxed text-ink/50 dark:text-white/45">
+                        By registering you agree to the{" "}
+                        <Link href="/terms" className="font-semibold text-ink/70 underline decoration-ink/30 underline-offset-4 transition-colors hover:text-ink dark:text-white/75 dark:decoration-white/30 dark:hover:text-white">
+                          Terms
+                        </Link>{" "}
+                        and{" "}
+                        <Link href="/privacy" className="font-semibold text-ink/70 underline decoration-ink/30 underline-offset-4 transition-colors hover:text-ink dark:text-white/75 dark:decoration-white/30 dark:hover:text-white">
+                          Privacy Policy
+                        </Link>
+                        .
+                      </p>
                       <button
                         type="button"
                         onClick={() => {

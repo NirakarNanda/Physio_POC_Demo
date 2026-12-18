@@ -37,6 +37,31 @@ function PlanPill({ plan }: { plan: string }) {
   );
 }
 
+/** The seeded demo clinic — never a real customer, never publicly bookable. */
+function DemoPill() {
+  return (
+    <span className="glass-pill inline-flex items-center gap-1.5 rounded-full bg-[#e8def5]/80 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-[#5b4a8a] dark:bg-purple-400/15 dark:text-purple-200">
+      Demo
+    </span>
+  );
+}
+
+/** Owner email verification state (non-blocking — shown before approval). */
+function EmailVerifiedPill({ verified }: { verified: boolean }) {
+  return verified ? (
+    <span className="glass-pill inline-flex items-center gap-1 rounded-full bg-[#dcebe8]/80 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-[#2f5d55] dark:bg-mint-500/15 dark:text-mint-200">
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M20 6L9 17l-5-5" />
+      </svg>
+      Email verified
+    </span>
+  ) : (
+    <span className="glass-pill inline-flex rounded-full bg-[#f3e8c8]/80 px-3 py-1 text-[11px] font-bold uppercase tracking-[0.12em] text-[#8a6d1f] dark:bg-amber-400/15 dark:text-amber-200">
+      Email unverified
+    </span>
+  );
+}
+
 function TrialCountdown({ clinic }: { clinic: AdminClinic }) {
   if (clinic.planStatus !== "active" || clinic.plan !== "trial") return null;
   const ends = clinic.trialEndsAt ? new Date(clinic.trialEndsAt) : null;
@@ -169,6 +194,8 @@ function ClinicDetail({ clinic, onChanged }: { clinic: AdminClinic; onChanged: (
             </h2>
             <StatusPill status={clinic.planStatus} />
             <PlanPill plan={clinic.plan} />
+            {clinic.isDemo && <DemoPill />}
+            <EmailVerifiedPill verified={clinic.ownerEmailVerified} />
           </div>
           <p className="mt-1.5 text-sm text-ink/55 dark:text-white/50">
             {clinic.doctorName} · {clinic.email} · {clinic.phone} · {clinic.city}
@@ -523,6 +550,8 @@ export default function AdminPage() {
                             <h3 className={`${fraunces.className} text-[1.45rem] font-light tracking-tight`}>{c.name}</h3>
                             <StatusPill status={c.planStatus} />
                             <PlanPill plan={c.plan} />
+                            {c.isDemo && <DemoPill />}
+                            <EmailVerifiedPill verified={c.ownerEmailVerified} />
                           </div>
                           <p className="mt-1.5 text-sm text-ink/55 dark:text-white/50">
                             {c.doctorName} · {c.email} · {c.phone} · {c.city}
@@ -589,6 +618,8 @@ export default function AdminPage() {
                           <span className="flex flex-wrap items-center gap-2">
                             <span className={`${fraunces.className} text-[1.2rem] font-light tracking-tight`}>{c.name}</span>
                             <StatusPill status={c.planStatus} />
+                            {c.isDemo && <DemoPill />}
+                            <EmailVerifiedPill verified={c.ownerEmailVerified} />
                           </span>
                           <span className="mt-0.5 block truncate text-[13px] text-ink/50 dark:text-white/45">
                             {c.doctorName} · {c.city} · {c.email}

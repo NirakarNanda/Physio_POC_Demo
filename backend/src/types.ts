@@ -57,6 +57,11 @@ export interface Clinic {
   /** Row in the developer's registry sheet (audit link); null until written. */
   sheetRowId?: string;
   isDemo?: boolean; // the seeded demo clinic
+  /** ISO; set when the "trial ending soon" email was actually sent
+   *  (daily reminder job — prevents repeats). */
+  trialWarningSentAt?: string;
+  /** ISO; set when the "trial ended" email was actually sent. */
+  trialExpiredEmailSentAt?: string;
   createdAt: string; // ISO date string
   updatedAt: string; // ISO date string
 }
@@ -99,6 +104,8 @@ export type UpdateClinicInput = Partial<
     | "subscriptionEndsAt"
     | "settings"
     | "sheetRowId"
+    | "trialWarningSentAt"
+    | "trialExpiredEmailSentAt"
   >
 >;
 
@@ -166,9 +173,40 @@ export interface User {
   phone: string;
   passwordHash: string;
   role: UserRole; // "owner" in v1; "assistant" feeds data day to day
+  /** Email ownership confirmed via the verification link. NON-BLOCKING:
+   *  login and approval never depend on it (the approval gate is the real
+   *  control) — it is shown in the developer dashboard so Nirakar can see
+   *  it before approving. Undefined on legacy/demo users. */
+  emailVerified?: boolean;
+  /** SHA-256 hex of the single-use email-verification token (never the
+   *  raw token). Cleared on use. */
+  emailVerifyTokenHash?: string;
+  /** ISO; verification token expiry (24h from issue). */
+  emailVerifyExpiresAt?: string;
+  /** SHA-256 hex of the single-use password-reset token (never the raw
+   *  token). Cleared on use. */
+  passwordResetTokenHash?: string;
+  /** ISO; reset token expiry (1h from issue). */
+  passwordResetExpiresAt?: string;
   createdAt: string; // ISO date string
   updatedAt: string; // ISO date string
 }
+
+/** Partial user patch (password reset / email verification bookkeeping).
+ *  A field set to `undefined` clears it. */
+export type UpdateUserInput = Partial<
+  Pick<
+    User,
+    | "name"
+    | "phone"
+    | "passwordHash"
+    | "emailVerified"
+    | "emailVerifyTokenHash"
+    | "emailVerifyExpiresAt"
+    | "passwordResetTokenHash"
+    | "passwordResetExpiresAt"
+  >
+>;
 
 export interface CreatePatientInput {
   name: string;
@@ -287,6 +325,13 @@ export interface Db {
   createUser(user: User): Promise<User>;
   /** Idempotent insert-or-replace (seed / desktop first launch). */
   upsertUser(user: User): Promise<User>;
+  /** Patch one user by id (reset/verify token bookkeeping, password
+   *  change). Fields set to `undefined` are cleared. */
+  updateUser(id: string, patch: UpdateUserInput): Promise<User | null>;
+  /** Look up by the SHA-256 hash of a password-reset token. */
+  getUserByPasswordResetTokenHash(hash: string): Promise<User | null>;
+  /** Look up by the SHA-256 hash of an email-verification token. */
+  getUserByEmailVerifyTokenHash(hash: string): Promise<User | null>;
   listUsers(clinicId: string): Promise<User[]>;
   getPatients(clinicId: string): Promise<Patient[]>;
   countPatients(clinicId: string): Promise<number>;
